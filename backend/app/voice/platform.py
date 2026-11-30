@@ -99,7 +99,7 @@ def agent(settings, bearer: str):
 def start(settings, channel: str, employee_uid: int, bearer: str, idempotency_key: str) -> str:
     ensure_murf(settings)
     session = agent(settings, bearer).create_ephemeral_session(channel=channel, agent_uid="1002", remote_uids=[str(employee_uid)],
-                                                                idle_timeout=45, max_duration=1800, data_policy={"retention": "none"},
+                                                                idle_timeout=180, max_duration=1800, data_policy={"retention": "none"},
                                                                 idempotency_key=idempotency_key)
     return str(session.start())
 

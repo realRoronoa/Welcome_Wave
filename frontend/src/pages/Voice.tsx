@@ -12,6 +12,30 @@ type Source = { label?: string; path?: string; title?: string; url?: string };
 type Saved = { id: string; status: string; transcript: Turn[]; sources: Source[]; actions: Action[]; summary: Record<string, any>; created_at: string };
 type Prepared = { id: string; channel: string; uid: number; app_id: string; rtc_token: string; status: string };
 
+const AGENT_UID = "1002";
+
+/** A browser/Agora error as a sentence the person can act on. */
+function voiceError(e: unknown): string {
+  const err = e as { name?: string; code?: string; message?: string };
+  const tag = `${err?.code ?? ""} ${err?.name ?? ""} ${err?.message ?? ""}`;
+  if (/PERMISSION_DENIED|NotAllowedError|Permission denied/i.test(tag)) {
+    return "Microphone access is blocked. Click the lock icon in the address bar, allow the microphone for this site, then try again.";
+  }
+  if (/DEVICE_NOT_FOUND|NotFoundError|Requested device not found/i.test(tag)) {
+    return "No microphone was found. Connect or select a microphone in your system settings, then try again.";
+  }
+  if (/NotReadableError|Could not start audio source|MEDIA_OPTION_INVALID/i.test(tag)) {
+    return "Your microphone is in use by another app (Zoom, Meet, Teams…). Close it there, then try again.";
+  }
+  if (/NOT_SUPPORTED|secure context/i.test(tag)) {
+    return "This browser cannot use the microphone here. Use Chrome, Edge or Safari over https.";
+  }
+  if (/Failed to fetch|NetworkError|server is not responding/i.test(tag)) {
+    return "The server is waking up or unreachable. Wait a few seconds and try again.";
+  }
+  return err?.message || "Could not start the voice session. Try again.";
+}
+
 const actionLabel: Record<string, string> = {
   access_request: "Access request", kt_request: "KT session request", onboarding_task: "Onboarding task",
 };
@@ -147,7 +171,7 @@ export default function Voice() {
     try {
       const track = await AgoraRTC.createMicrophoneAudioTrack();
       mic.current = track;
-      setStatus("Preparing secure session");
+      setStatus("Preparing secure session (the first start after a quiet period can take up to a minute)");
       prepared = await api<Prepared>("/voice/sessions", { method: "POST", body: JSON.stringify({ project_id: project.id }) });
       current.current = prepared;
       const client = AgoraRTC.createClient({ mode: "rtc", codec: "vp8" });
@@ -156,6 +180,10 @@ export default function Voice() {
         if (mediaType === "audio") { await client.subscribe(remote, "audio"); remoteAudio.current = remote.audioTrack ?? null; remoteAudio.current?.play(); setStatus("Assistant speaking"); }
       });
       client.on("user-unpublished", (_remote, mediaType) => { if (mediaType === "audio") remoteAudio.current = null; });
+      client.on("user-left", remote => {
+        // the assistant left (said goodbye, or the conversation was idle): save the conversation instead of showing a dead call
+        if (String(remote.uid) === AGENT_UID && current.current?.id === prepared?.id) void stop("The assistant ended the conversation. It has been saved.");
+      });
       client.on("connection-state-change", state => {
         if (state === "RECONNECTING") setStatus("Reconnecting audio");
         if (state === "CONNECTED") setStatus("Listening");
@@ -171,19 +199,19 @@ export default function Voice() {
     } catch (e) {
       await release();
       if (prepared) void api(`/voice/sessions/${prepared.id}/stop`, { method: "POST" }).catch(() => {});
-      setError(e instanceof Error ? e.message : "Could not start voice session");
+      setError(voiceError(e));
       setPhase("error"); setStatus("Connection failed");
     }
   }
 
-  async function stop() {
+  async function stop(done = "Conversation saved") {
     if (!current.current) return;
     setPhase("stopping"); setStatus("Saving the conversation");
     const id = current.current.id;
     try {
       const result = await api<Saved>(`/voice/sessions/${id}/stop`, { method: "POST" });
       setSaved(result); setHistory(v => [result, ...v.filter(x => x.id !== id)]);
-      setPhase("idle"); setStatus("Conversation saved");
+      setPhase("idle"); setStatus(done);
     } catch (e) { setError(e instanceof Error ? e.message : "Could not stop the session"); setPhase("error"); }
     finally { await release(); }
   }
@@ -219,7 +247,7 @@ export default function Voice() {
         {transcriptNotice && phase === "live" && <p className="voice-transcript-notice" role="status">{transcriptNotice}</p>}
         <div className="voice-controls">
           {phase === "live" ? <><button className="voice-secondary" onClick={() => { void mic.current?.setEnabled(muted); setMuted(!muted); }}>{muted ? "Unmute" : "Mute"}</button>
-            <button className="voice-end" onClick={stop}>End conversation</button></> :
+            <button className="voice-end" onClick={() => { void stop(); }}>End conversation</button></> :
             <button className="voice-start" onClick={start} disabled={available !== true || phase === "starting" || phase === "stopping"}>
               {phase === "starting" ? "Connecting…" : "Start conversation"}</button>}
         </div>
