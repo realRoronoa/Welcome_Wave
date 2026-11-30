@@ -107,7 +107,7 @@ def get_reimbursement_policies(store, org_id: str) -> dict[str, int]:
 
 def upsert_reimbursement_policy(store, org_id: str, category: str, annual_limit_cents: int) -> dict[str, int]:
     if is_postgres(store):
-        store.exec(
+        store.run(
             """INSERT INTO reimbursement_policies (org_id, category, annual_limit_cents, updated_at)
                VALUES (CAST(:o AS uuid), :c, :l, now())
                ON CONFLICT (org_id, category) DO UPDATE SET annual_limit_cents = EXCLUDED.annual_limit_cents, updated_at = now()""",
@@ -130,7 +130,7 @@ _CLAIM_PG_COLS = """
     c.amount_cents, c.currency, c.incurred_on, c.receipt_uri, c.receipt_name, c.receipt_mime,
     c.status, c.reviewer_id, c.review_note, c.reviewed_at, c.created_at,
     (SELECT u.name FROM users u WHERE u.id = c.user_id) AS user_name,
-    (SELECT u.role::text FROM users u WHERE u.id = c.user_id) AS user_role,
+    (SELECT CAST(u.role AS text) FROM users u WHERE u.id = c.user_id) AS user_role,
     (SELECT r.name FROM users r WHERE r.id = c.reviewer_id) AS reviewer_name
 """
 
@@ -200,7 +200,7 @@ def create_claim(
     cid = claim_id or str(uuid.uuid4())
     at = created_at or _now()
     if is_postgres(store):
-        store.exec(
+        store.run(
             """INSERT INTO reimbursement_claims (
                    id, org_id, project_id, user_id, category, merchant, description,
                    amount_cents, currency, incurred_on, receipt_uri, receipt_name, receipt_mime,
@@ -233,7 +233,7 @@ def decide_claim(store, claim_id: str, *, status: str, reviewer_id: str, review_
     if is_postgres(store):
         if not _is_uuid(claim_id):
             return None
-        store.exec(
+        store.run(
             """UPDATE reimbursement_claims
                SET status = :st, reviewer_id = CAST(:r AS uuid), review_note = :n, reviewed_at = now()
                WHERE id = CAST(:i AS uuid)""",
@@ -285,7 +285,7 @@ _LEAVE_PG_COLS = """
     l.half_day, l.days, l.reason, l.handover_to, l.status, l.reviewer_id, l.review_note,
     l.reviewed_at, l.created_at,
     (SELECT u.name FROM users u WHERE u.id = l.user_id) AS user_name,
-    (SELECT u.role::text FROM users u WHERE u.id = l.user_id) AS user_role,
+    (SELECT CAST(u.role AS text) FROM users u WHERE u.id = l.user_id) AS user_role,
     (SELECT h.name FROM users h WHERE h.id = l.handover_to) AS handover_name,
     (SELECT r.name FROM users r WHERE r.id = l.reviewer_id) AS reviewer_name
 """
@@ -355,7 +355,7 @@ def create_leave_request(
     lid = leave_id or str(uuid.uuid4())
     at = created_at or _now()
     if is_postgres(store):
-        store.exec(
+        store.run(
             """INSERT INTO leave_requests (
                    id, org_id, project_id, user_id, leave_type, start_date, end_date,
                    half_day, days, reason, handover_to, status, reviewer_id, review_note, reviewed_at, created_at
@@ -392,7 +392,7 @@ def update_leave_status(
     if is_postgres(store):
         if not _is_uuid(leave_id):
             return None
-        store.exec(
+        store.run(
             """UPDATE leave_requests
                SET status = :st, reviewer_id = COALESCE(CAST(:r AS uuid), reviewer_id),
                    review_note = :n, reviewed_at = now()
@@ -471,7 +471,7 @@ def ensure_channel(
     at = created_at or _now()
     parts = [str(x) for x in (dm_participants or [])]
     if is_postgres(store):
-        store.exec(
+        store.run(
             """INSERT INTO team_channels (
                    id, org_id, project_id, team_id, kind, slug, name, topic, dm_key, dm_participants, created_by, created_at
                ) VALUES (
@@ -508,7 +508,7 @@ _MSG_PG_COLS = """
     m.id, m.org_id, m.project_id, m.channel_id, m.sender_id, m.body, m.parent_id,
     m.attachment, m.reactions, m.pinned, m.created_at,
     (SELECT u.name FROM users u WHERE u.id = m.sender_id) AS sender_name,
-    (SELECT u.role::text FROM users u WHERE u.id = m.sender_id) AS sender_role,
+    (SELECT CAST(u.role AS text) FROM users u WHERE u.id = m.sender_id) AS sender_role,
     (SELECT p.body FROM team_messages p WHERE p.id = m.parent_id) AS parent_body,
     (SELECT pu.name FROM team_messages p JOIN users pu ON pu.id = p.sender_id WHERE p.id = m.parent_id) AS parent_sender_name
 """
@@ -582,7 +582,7 @@ def create_message(
     at = created_at or _now()
     rx = {k: list(v) for k, v in (reactions or {}).items() if v}
     if is_postgres(store):
-        store.exec(
+        store.run(
             """INSERT INTO team_messages (
                    id, org_id, project_id, channel_id, sender_id, body, parent_id, attachment, reactions, pinned, created_at
                ) VALUES (
@@ -623,7 +623,7 @@ def toggle_reaction(store, message_id: str, emoji: str, user_id: str) -> dict | 
             rx[emoji] = users
         else:
             rx.pop(emoji, None)
-        store.exec(
+        store.run(
             "UPDATE team_messages SET reactions = CAST(:rx AS jsonb) WHERE id = CAST(:i AS uuid)",
             rx=json.dumps(rx), i=message_id,
         )
@@ -652,7 +652,7 @@ def set_pinned(store, message_id: str, pinned: bool) -> dict | None:
     if is_postgres(store):
         if not _is_uuid(message_id):
             return None
-        store.exec("UPDATE team_messages SET pinned = :pin WHERE id = CAST(:i AS uuid)", pin=bool(pinned), i=message_id)
+        store.run("UPDATE team_messages SET pinned = :pin WHERE id = CAST(:i AS uuid)", pin=bool(pinned), i=message_id)
         return get_message(store, message_id)
     with _lock:
         r = _mem(store)["team_messages"].get(message_id)
@@ -669,7 +669,7 @@ def mark_channel_read(store, org_id: str, project_id: str, channel_id: str, user
     if is_postgres(store):
         if not (_is_uuid(channel_id) and _is_uuid(user_id)):
             return
-        store.exec(
+        store.run(
             """INSERT INTO team_channel_reads (org_id, project_id, channel_id, user_id, last_read_at)
                VALUES (CAST(:o AS uuid), CAST(:p AS uuid), CAST(:c AS uuid), CAST(:u AS uuid), :ts)
                ON CONFLICT (channel_id, user_id) DO UPDATE SET last_read_at = EXCLUDED.last_read_at""",
@@ -689,11 +689,11 @@ def channel_stats_for_user(store, org_id: str, project_id: str, user_id: str) ->
             return {}
         rows = store.rows(
             """SELECT c.id AS channel_id,
-                      count(m.id)::int AS message_count,
-                      count(m.id) FILTER (
+                      CAST(count(m.id) AS int) AS message_count,
+                      CAST(count(m.id) FILTER (
                           WHERE m.sender_id <> CAST(:u AS uuid)
                             AND m.created_at > COALESCE(rd.last_read_at, to_timestamp(0))
-                      )::int AS unread_count,
+                      ) AS int) AS unread_count,
                       (SELECT lm.body FROM team_messages lm WHERE lm.channel_id = c.id ORDER BY lm.created_at DESC LIMIT 1) AS last_body,
                       (SELECT lm.created_at FROM team_messages lm WHERE lm.channel_id = c.id ORDER BY lm.created_at DESC LIMIT 1) AS last_at,
                       (SELECT u2.name FROM team_messages lm JOIN users u2 ON u2.id = lm.sender_id
