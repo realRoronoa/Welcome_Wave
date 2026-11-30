@@ -524,7 +524,9 @@ class PgLifecycleStore(_Db):
 
     def org_blob_uris(self, org_id):
         rows = self.rows("""SELECT gcs_uri AS uri FROM documents WHERE gcs_uri IS NOT NULL
-                            UNION SELECT recording_uri FROM meetings WHERE recording_uri IS NOT NULL""")
+                            UNION SELECT recording_uri FROM meetings WHERE recording_uri IS NOT NULL
+                            UNION SELECT receipt_uri FROM reimbursement_claims
+                                   WHERE receipt_uri IS NOT NULL AND receipt_uri NOT LIKE 'builtin://%'""")
         uris = {r["uri"] for r in rows}
         uris |= {u + TRANSCRIPT_SUFFIX for u in uris if u.startswith("gs://") and "/recordings/" in u}  # Google's transcript beside it
         return sorted(uris)

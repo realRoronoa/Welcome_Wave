@@ -1,0 +1,454 @@
+.lv-shell {
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 28px 28px 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.lv-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.lv-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lv-head-left h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+
+.lv-rule-chip {
+  font-family: var(--code);
+  font-size: 11px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--ink-soft);
+}
+
+/* ---- 3 Radial Balance Dials ---- */
+.lv-dials-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+}
+
+@media (max-width: 820px) {
+  .lv-dials-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.lv-dial-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 18px 20px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.16s var(--ease), transform 0.16s var(--ease), box-shadow 0.16s var(--ease);
+}
+
+.lv-dial-card:hover {
+  border-color: var(--line-hover);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-s);
+}
+
+.lv-dial-card.selected {
+  border-color: var(--primary-fill);
+  background: var(--primary-wash);
+}
+
+.lv-dial-ring {
+  position: relative;
+  width: 78px;
+  height: 78px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.lv-dial-ring svg {
+  transform: rotate(-90deg);
+}
+
+.lv-dial-num {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--code);
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1;
+}
+
+.lv-dial-num small {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  margin-top: 2px;
+}
+
+.lv-dial-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.lv-dial-label {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.lv-dial-stats {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-family: var(--code);
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+
+.lv-dial-cap {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+/* ---- Calendar + Booking Split ---- */
+.lv-planner-grid {
+  display: grid;
+  grid-template-columns: 1fr 370px;
+  gap: 18px;
+  align-items: start;
+}
+
+@media (max-width: 960px) {
+  .lv-planner-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.lv-cal-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: var(--shadow-xs);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lv-cal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.lv-cal-month {
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.lv-cal-nav {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.lv-cal-nav button {
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lv-cal-nav button:hover {
+  border-color: var(--line-hover);
+}
+
+.lv-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  text-align: center;
+  font-family: var(--code);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  text-transform: uppercase;
+}
+
+.lv-days-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+}
+
+.lv-day {
+  min-height: 62px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 6px 7px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  cursor: pointer;
+  position: relative;
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.lv-day.outside {
+  opacity: 0.35;
+}
+
+.lv-day.weekend {
+  background: var(--surface-2);
+  color: var(--ink-muted);
+}
+
+.lv-day:hover:not(.outside) {
+  border-color: var(--primary-fill);
+}
+
+.lv-day.in-range {
+  background: var(--primary-wash);
+  border-color: var(--primary-line);
+}
+
+.lv-day.edge {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
+}
+
+.lv-day.edge .lv-day-num {
+  color: var(--on-primary);
+}
+
+.lv-day.today {
+  box-shadow: inset 0 0 0 1.5px var(--primary-fill);
+}
+
+.lv-day-num {
+  font-family: var(--code);
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.lv-day-dots {
+  display: flex;
+  gap: 3px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.lv-mini-pip {
+  font-family: var(--code);
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--info-wash);
+  color: var(--info);
+  border: 1px solid var(--info-line);
+}
+
+.lv-mini-pip.mine-approved {
+  background: var(--success-wash);
+  color: var(--success);
+  border: 1px solid var(--success-line);
+}
+
+.lv-mini-pip.mine-pending {
+  background: var(--warning-wash);
+  color: var(--warning);
+  border: 1px solid var(--warning-line);
+}
+
+.lv-cal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+/* ---- Booking Dock ---- */
+.lv-dock {
+  background: var(--panel);
+  border: 1px solid var(--panel-line);
+  border-radius: 16px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lv-dock h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.lv-range-banner {
+  background: var(--field);
+  border: 1px solid var(--panel-line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lv-range-dates {
+  font-family: var(--code);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.lv-range-days {
+  font-family: var(--code);
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--primary-text);
+}
+
+.lv-checks-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.lv-check-pill {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 6px 9px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--success-wash);
+  color: var(--success);
+  border: 1px solid var(--success-line);
+}
+
+.lv-check-pill.bad {
+  background: var(--danger-wash);
+  color: var(--danger);
+  border-color: var(--danger-line);
+}
+
+.lv-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ink);
+}
+
+/* ---- Requests & Approvals ---- */
+.lv-list-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: var(--shadow-xs);
+}
+
+.lv-list-head {
+  padding: 15px 20px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.lv-list-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.lv-req-row {
+  padding: 13px 20px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.lv-req-row:last-child {
+  border-bottom: 0;
+}
+
+.lv-req-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.lv-days-badge {
+  font-family: var(--code);
+  font-size: 13px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 9px;
+  background: var(--primary-wash);
+  color: var(--primary-text);
+  border: 1px solid var(--primary-line);
+}
+
+.lv-req-dates {
+  font-family: var(--code);
+  font-size: 13px;
+  font-weight: 620;
+  color: var(--ink);
+}
+
+.lv-req-sub {
+  font-size: 12px;
+  color: var(--ink-soft);
+}

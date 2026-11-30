@@ -248,6 +248,8 @@ def body_limit(method: str, path: str, settings) -> int:
     and Calendly's deliveries (GitHub sends up to 25 MB), a crash report (16 KB), and MAX_JSON_KB for everything else."""
     if method == "POST" and re.match(r"^/api/projects/[^/]+/documents/?$", path):
         return settings.max_upload_mb * MiB + MiB
+    if method == "POST" and re.match(r"^/api/reimbursements(/parse-receipt)?/?$", path):
+        return settings.max_upload_mb * MiB + MiB
     if method in {"POST", "PUT"} and re.match(r"^/api/meetings/[^/]+/recording/?$", path):  # self-hosted: the file itself
         return settings.max_recording_mb * MiB + MiB
     if path.startswith("/webhooks/"):

@@ -104,9 +104,12 @@ def _seed(deps, graph, lifecycle=None) -> None:
     # The Task agent proposes Vijay's plan; it waits in Priya's approvals until she decides.
     run_event(graph, {"type": "onboarding.started", "project_id": PROJECT, "onboarding_id": "ob-vijay"}, "seed:plan")
     if lifecycle is not None:
+        from app.workplace_seed import seed_workplace
+
         seed_lifecycle(deps, lifecycle, graph)
         seed_agents(deps, graph, lifecycle)
         seed_board(deps, lifecycle)
+        seed_workplace(store, lifecycle, org_id=ORG, project_id=PROJECT)
     seed_legal(store)
 
 

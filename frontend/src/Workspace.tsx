@@ -15,6 +15,9 @@ import { lazyPage, preloadPages } from "./lazyPage";
    while the browser is idle (lazyPage.ts). */
 const Chat = lazyPage(() => import("./pages/Chat"));
 const Voice = lazyPage(() => import("./pages/Voice"));
+const Wallet = lazyPage(() => import("./pages/Wallet"));
+const TimeOff = lazyPage(() => import("./pages/TimeOff"));
+const TeamChat = lazyPage(() => import("./pages/TeamChat"));
 const Code = lazyPage(() => import("./pages/Code"));
 const Tasks = lazyPage(() => import("./pages/Tasks"));
 const Meetings = lazyPage(() => import("./pages/Meetings"));
@@ -138,7 +141,8 @@ type Group = { label: string; items: Item[] };
 const PAGE: Record<string, string> = {
   "/home": "Home", "/team": "Team", "/enrol": "Enrol a new hire", "/program": "Program", "/setup": "Setup", "/templates": "Templates",
   "/board": "Board", "/reports": "Reports", "/handovers": "Handovers", "/people": "People", "/audit": "Audit log", "/me": "What your manager sees",
-  "/feedback": "Feedback", "/chat": "Ask the project", "/voice": "Voice operations", "/code-tour": "Code tour", "/code": "Code and KT", "/meetings": "KT sessions",
+  "/feedback": "Feedback", "/chat": "Ask the project", "/voice": "Voice operations", "/wallet": "Wallet", "/leave": "Time off", "/team-chat": "Squad chat",
+  "/code-tour": "Code tour", "/code": "Code and KT", "/meetings": "KT sessions",
   "/tasks": "Tasks", "/inbox": "Expert inbox", "/experts": "Expert inbox", "/approvals": "Approvals", "/dashboard": "KT coverage",
   "/knowledge-risk": "Knowledge risk", "/kt-planner": "KT planner", "/settings": "Settings", "/reviews": "Pull request review",
   "/projects": "New project", "/documents": "Document", "/agents": "Agents",
@@ -334,6 +338,9 @@ export default function Workspace({ config, me, setMe, signOut, reloadAccount }:
   else if (section === "/settings") page = expert ? <Settings /> : reloadAccount ? <AccountPage /> : deny;
   else if (section === "/chat") page = <Chat q={params.get("q")} focus={params.get("message")} />;
   else if (section === "/voice") page = hire ? <Voice /> : deny;
+  else if (section === "/wallet") page = !exec ? <Wallet /> : deny;
+  else if (section === "/leave") page = !exec ? <TimeOff /> : deny;
+  else if (section === "/team-chat") page = !exec ? <TeamChat /> : deny;
   else if (section === "/" || section === "/projects") page = section === "/" ? <Home /> : deny;
   else page = notFound;
 
@@ -343,6 +350,7 @@ export default function Workspace({ config, me, setMe, signOut, reloadAccount }:
   const groups: Group[] = !project ? [] : hire ? [
     { label: "Workspace", items: [A("#/home", "h", "home"), A("#/chat", "c", "chat", "Ask"), A("#/voice", "v", "video", "Voice"), A("#/code-tour", "o", "route"), A("#/code", "k", "code"),
       A("#/meetings", "m", "video"), A("#/tasks", "t", "tasks", "My tasks"), A("#/board", "b", "board", "My board")] },
+    { label: "Workplace", items: [A("#/team-chat", "q", "messages", "Squad chat"), A("#/wallet", "w", "wallet", "Wallet"), A("#/leave", "j", "leave", "Time off")] },
     ...(reloadAccount ? [{ label: "Account", items: [A("#/settings", "s", "settings")] }] : []),
   ] : exec ? [
     { label: "Workspace", items: [A("#/home", "h", "home"), A("#/reports", "r", "chart"), A("#/agents", "n", "agents")] },
@@ -350,9 +358,11 @@ export default function Workspace({ config, me, setMe, signOut, reloadAccount }:
   ] : !manager ? [
     { label: "Workspace", items: [A("#/home", "h", "home"), A("#/chat", "c", "chat", "Ask"), A("#/inbox", "i", "inbox"), A("#/kt-planner", "p", "calendar", "My KT queue"),
       A("#/feedback", "f", "feedback")] },
+    { label: "Workplace", items: [A("#/team-chat", "q", "messages", "Squad chat"), A("#/wallet", "w", "wallet", "Wallet"), A("#/leave", "j", "leave", "Time off")] },
     { label: "Project", items: [A("#/settings", "s", "settings")] },
   ] : [
     { label: "Workspace", items: [A("#/home", "h", "home"), A("#/team", "t", "team"), A("#/board", "b", "board"), A("#/approvals", "a", "approve")] },
+    { label: "Workplace", items: [A("#/team-chat", "q", "messages", "Squad chat"), A("#/wallet", "w", "wallet", "Wallet"), A("#/leave", "j", "leave", "Time off")] },
     ...(admin ? [{ label: "People", items: [A("#/people", "e", "people"), A("#/handovers", "v", "handover"), A("#/templates", "l", "layers")] }] : []),
     { label: "Insight", items: [A("#/kt-planner", "p", "calendar", "KT planner"), A("#/knowledge-risk", "k", "radar"), A("#/reports", "r", "chart"),
       A("#/agents", "n", "agents")] },

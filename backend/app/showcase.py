@@ -340,6 +340,9 @@ def ensure_seeded(c) -> None:
         _set_tenant(SHOWCASE_ORG_ID)
         try:
             if _already_seeded(c):
+                from app.workplace_seed import seed_workplace
+
+                seed_workplace(c.store, c.lifecycle, org_id=SHOWCASE_ORG_ID, project_id=SHOWCASE_PROJECT_ID, id_fn=uid_of)
                 _seeded_containers.add(cid)
                 return
             _seed_showcase(c)
@@ -794,6 +797,10 @@ def _seed_showcase(c) -> None:
 
             for name, trigger, st, summary_txt, _ago in HISTORY:
                 store.record_run(SHOWCASE_PROJECT_ID, name, trigger, st, {"summary": summary_txt, "demo_history": True})
+
+            from app.workplace_seed import seed_workplace
+
+            seed_workplace(store, lc, org_id=SHOWCASE_ORG_ID, project_id=SHOWCASE_PROJECT_ID, id_fn=uid_of)
 
         # Legal acceptances so showcase demo logins open directly on the workspace without a blocking modal
         for key, *_ in list(CORE_PEOPLE) + [(k, "", "", "", "") for k, *_ in CURRENT]:

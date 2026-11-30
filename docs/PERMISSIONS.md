@@ -242,4 +242,20 @@ nobody gets through; `404-ok` means the demo has no such resource, so 404 counts
 | POST | /api/voice/tools/{name} | n/a | n/a | n/a | n/a | n/a | Agora custom tool route: signed, short-lived, session-scoped server credential rather than browser sign-in |
 | POST | /api/voice/actions/{action_id}/approve | no | no | no | own | no | 404-ok; explicit confirmation executes only the hire's pending proposal |
 | POST | /api/voice/actions/{action_id}/decline | no | no | no | own | no | 404-ok; declines only the hire's pending proposal |
+| GET | /api/reimbursements/summary | yes | yes | yes | yes | no | caller's company reimbursement allowance, category breakdown and claims; managers and admins also receive the project's review queue |
+| POST | /api/reimbursements/parse-receipt | yes | yes | yes | yes | no | extracts merchant, amount, date and category from an uploaded bill |
+| POST | /api/reimbursements | yes | yes | yes | yes | no | submits a bill with receipt attachment; strictly enforced against category and total allowance caps |
+| GET | /api/reimbursements/{claim_id}/receipt | yes | yes | own | own | no | 404-ok; the claim's owner and the project's managers or admins |
+| POST | /api/reimbursements/{claim_id}/decide | yes | yes | no | no | no | approves, marks paid or rejects a claim; self-approval by a non-admin manager is refused |
+| PATCH | /api/reimbursements/policies | yes | no | no | no | no | updates annual category reimbursement caps for the organisation |
+| GET | /api/leave/summary | yes | yes | yes | yes | no | caller's leave balances, requests and team out-of-office calendar; managers and admins also receive pending approvals |
+| POST | /api/leave/requests | yes | yes | yes | yes | no | strictly enforces business days, non-past dates, handover coverage, non-overlap, balance caps and squad concurrency |
+| POST | /api/leave/requests/{leave_id}/cancel | own | own | own | own | no | 404-ok; only the requester may cancel their own pending or future approved leave |
+| POST | /api/leave/requests/{leave_id}/decide | yes | yes | no | no | no | managers and admins approve or decline leave; self-approval by a non-admin manager is refused |
+| GET | /api/team-chat/channels | yes | yes | yes | yes | no | returns only channels the caller is permitted to view (project rooms, their assigned team's private room, and their own DMs) |
+| POST | /api/team-chat/dm | yes | yes | yes | yes | no | opens or returns a 1:1 direct-message channel with another active member of the project |
+| GET | /api/team-chat/channels/{channel_id}/messages | yes | yes | own | own | no | strictly scoped: a private team channel refuses hires and mentors of other teams with 403 |
+| POST | /api/team-chat/channels/{channel_id}/messages | yes | yes | own | own | no | posts to a channel the caller belongs to; refuses cross-team access with 403 |
+| POST | /api/team-chat/messages/{chat_message_id}/react | yes | yes | own | own | no | toggles an emoji reaction inside a channel the caller may access |
+| POST | /api/team-chat/messages/{chat_message_id}/pin | yes | yes | own | no | no | managers, admins and the squad's mentor pin or unpin highlights in their channel |
 | POST | /internal/lifecycle/tick | n/a | n/a | n/a | n/a | n/a | Cloud Scheduler (OIDC) |

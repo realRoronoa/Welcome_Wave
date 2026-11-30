@@ -89,6 +89,14 @@ export async function api<T = any>(path: string, init: RequestInit = {}): Promis
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
+/** Fetch a binary blob with the signed-in caller's headers (for inline receipt/image previews). */
+export async function fetchBlob(path: string): Promise<Blob> {
+  let res = await send(path, {}, false);
+  if (res.status === 401 && !demo && tokenSource) res = await send(path, {}, true);
+  if (!res.ok) throw await toError(res);
+  return res.blob();
+}
+
 /** Save a file the API sends (it needs the same sign-in headers as every call, so a plain link would not do). */
 export async function download(path: string, fallbackName: string) {
   const res = await send(path, {}, false);

@@ -526,9 +526,12 @@ class MemoryLifecycleStore:
         }
 
     def org_blob_uris(self, org_id):
+        from app.adapters import workplace_store
+
         core, s = self.core, self._org_scope(org_id)
         uris = {d["uri"] for d in core.document_rows.values() if d["project_id"] in s["projects"] and d.get("uri")}
         uris |= {m.recording_uri for m in core.meetings.values() if m.project_id in s["projects"] and m.recording_uri}
+        uris |= workplace_store.memory_blob_uris(core, org_id)
         uris |= {u + TRANSCRIPT_SUFFIX for u in uris if u.startswith("gs://") and "/recordings/" in u}  # Google's transcript beside it
         return sorted(uris)
 
@@ -564,13 +567,18 @@ class MemoryLifecycleStore:
                                          if o == org_id),
             "scheduling_links": dump({"user_id": u, "provider": prov, **row} for (u, prov), row in core.sched_links.items()
                                      if row["org_id"] == org_id),
-            # adapters/recording_store.py keeps these on the core store
+            # adapters/recording_store.py and adapters/workplace_store.py keep these on the core store
             "recording_removal_requests": dump(r for r in core.__dict__.get("recording_removal_rows", {}).values() if r["org_id"] == org_id),
         }
+        from app.adapters import workplace_store
+
+        out.update(workplace_store.memory_export(core, org_id))
         out.update({k: dump(v) for k, v in self._lifecycle_tables(org_id, s).items()})
         return out
 
     def delete_org(self, org_id):
+        from app.adapters import workplace_store
+
         core, s = self.core, self._org_scope(org_id)
         counts = {k: len(v) for k, v in self.export_org(org_id).items()}
         with self._lock:
@@ -582,6 +590,7 @@ class MemoryLifecycleStore:
             requests = core.__dict__.get("recording_removal_rows", {})
             for k in [k for k, r in requests.items() if r["org_id"] == org_id]:
                 del requests[k]
+            workplace_store.memory_delete_org(core, org_id)
             core.sched_links = {k: v for k, v in core.sched_links.items() if v["org_id"] != org_id and k[0] not in s["users"]}
             core.runs[:] = [r for r in core.runs if r["project_id"] not in s["projects"]]
             gone = {i for i, v in core.installations.items() if v.get("org_id") == org_id}

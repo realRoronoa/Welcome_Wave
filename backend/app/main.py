@@ -15,7 +15,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import agents, audit, client_errors, code_tour, knowledge_risk, kt_planner, lifecycle, members, outbox, routes, stream, uploads, voice, webhooks
+from app.api import agents, audit, client_errors, code_tour, knowledge_risk, kt_planner, lifecycle, members, outbox, routes, stream, uploads, voice, webhooks, workplace
 from app.api import board
 from app.api import legal
 from app.config import get_settings
@@ -207,6 +207,7 @@ def create_app() -> FastAPI:
     app.include_router(stream.router, prefix="/api")
     app.include_router(lifecycle.router, prefix="/api")  # the onboarding lifecycle (app/lifecycle)
     app.include_router(voice.router, prefix="/api")  # live Agora/Murf employee voice sessions
+    app.include_router(workplace.router, prefix="/api")  # reimbursements, leave planner & team-scoped chat
     app.include_router(board.router, prefix="/api")  # the milestone board (app/lifecycle/board.py)
     for insight in (knowledge_risk, kt_planner, code_tour):  # the three insight views, one module each
         app.include_router(insight.router, prefix="/api")

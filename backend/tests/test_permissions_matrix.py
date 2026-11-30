@@ -75,6 +75,10 @@ def _ids(c) -> dict:
         "user_id": "u-noah",  # a member from the previous cohort: deactivating or reactivating them changes no later call
         "agent_key": "coach",
         "run_id": run,  # Vijay's own Guide run: he and the project's managers read it, his mentor does not
+        "claim_id": "clm-vijay-pending",
+        "leave_id": "lv-vijay-pending",
+        "channel_id": "ch-policy-engine",
+        "chat_message_id": "cmsg-eng-1",
     }
 
 
@@ -147,6 +151,24 @@ BODIES = {  # valid bodies, chosen so an allowed call changes nothing that a lat
     ("DELETE", "/api/org"): {"confirm": "not the name"},
     ("PATCH", "/api/org/members/{user_id}"): {"role": "new_hire"},  # Noah's role already: nothing changes
     ("PATCH", "/api/agents/{agent_key}"): {"mode": "ai"},  # the Coach's mode already: nothing changes
+    ("POST", "/api/reimbursements/parse-receipt"): {
+        "project_id": PID, "file_name": "receipt.txt", "file_mime": "text/plain", "file_base64": "QWNtZSBEZXNrICQyNS4wMA==",
+    },
+    ("POST", "/api/reimbursements"): {
+        "project_id": PID, "category": "equipment", "merchant": "Matrix Supply", "description": "USB-C cable",
+        "amount_cents": 1200, "currency": "USD", "incurred_on": "2026-01-15",
+        "file_name": "receipt.txt", "file_mime": "text/plain", "file_base64": "TWF0cml4IFN1cHBseSAkMTIuMDA=",
+    },
+    ("POST", "/api/reimbursements/{claim_id}/decide"): {"status": "approved", "note": "Matrix check"},
+    ("PATCH", "/api/reimbursements/policies"): {"limits": {"equipment": 150000}},
+    ("POST", "/api/leave/requests"): {
+        "project_id": PID, "leave_type": "personal", "start_date": "2030-05-06", "end_date": "2030-05-06", "reason": "Matrix check",
+    },
+    ("POST", "/api/leave/requests/{leave_id}/decide"): {"status": "approved", "note": "Matrix check"},
+    ("POST", "/api/team-chat/dm"): {"project_id": PID, "peer_id": "u-sara"},
+    ("POST", "/api/team-chat/channels/{channel_id}/messages"): {"body": "Matrix squad ping"},
+    ("POST", "/api/team-chat/messages/{chat_message_id}/react"): {"emoji": "👍"},
+    ("POST", "/api/team-chat/messages/{chat_message_id}/pin"): {"pinned": True},
 }
 QUERIES = {"/api/github/install-url": {"project_id": PID}, "/api/github/repositories": {"installation_id": "1"},
            "/api/chat/history": {"project_id": PID}, "/api/meetings": {"project_id": PID},
@@ -159,6 +181,9 @@ QUERIES = {"/api/github/install-url": {"project_id": PID}, "/api/github/reposito
            "/api/agents": {"project_id": PID}, "/api/agents/runs": {"project_id": PID}, "/api/agents/tick": {"project_id": PID},
            "/api/board/hires": {"project_id": PID}, "/api/recording-removal-requests": {"project_id": PID}}
 QUERIES["/api/voice/sessions"] = {"project_id": PID}
+QUERIES["/api/reimbursements/summary"] = {"project_id": PID}
+QUERIES["/api/leave/summary"] = {"project_id": PID}
+QUERIES["/api/team-chat/channels"] = {"project_id": PID}
 
 
 def _fill(value, ids):
