@@ -1,6 +1,7 @@
 """Rich, idempotent demo & showcase seed data for Reimbursements, Leave, and Team Chat."""
 from __future__ import annotations
 
+import hashlib
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable
 
@@ -23,6 +24,119 @@ def _add_business_days(d: date, n: int) -> date:
     return cur
 
 
+def _seed_hash(tag: str) -> str:
+    return hashlib.sha256(f"welcome-wave-seed:{tag}".encode()).hexdigest()
+
+
+def _authentic_analysis(
+    tag: str,
+    *,
+    merchant: str,
+    amount_cents: int,
+    incurred_on: date,
+    invoice_no: str,
+    payment: str,
+    score: int,
+    now: datetime,
+    file_name: str,
+) -> dict:
+    sub = round(amount_cents / 1.08)
+    tax = amount_cents - sub
+    rhash = _seed_hash(tag)
+    return {
+        "verdict": "authentic",
+        "score": score,
+        "risk_level": "low",
+        "recommendation": "Recommended for fast-track approval",
+        "summary": f"All cryptographic, metadata, tax-math, and invoice checks passed for {merchant}.",
+        "engine": "forensic-engine",
+        "receipt_hash": rhash,
+        "analyzed_at": now.isoformat(),
+        "pass_count": 6,
+        "warn_count": 0,
+        "fail_count": 0,
+        "checks": [
+            {"id": "duplicate_check", "label": "Cryptographic duplicate fingerprint", "status": "pass", "impact": 0,
+             "detail": "Unique receipt fingerprint — no duplicate claims found across project history.", "evidence": f"SHA-256 {rhash[:16]}…"},
+            {"id": "file_integrity", "label": "File signature & binary integrity", "status": "pass", "impact": 0,
+             "detail": "Valid structured invoice signature verified.", "evidence": f"image/svg+xml · {file_name}"},
+            {"id": "metadata_forensics", "label": "Metadata & editing-tool forensics", "status": "pass", "impact": 0,
+             "detail": "No Photoshop, Canva, GIMP, AI-generator, or PDF post-editing traces found.", "evidence": "Clean vendor-issued export"},
+            {"id": "math_audit", "label": "Line-item & tax math reconciliation", "status": "pass", "impact": 2,
+             "detail": f"Subtotal + tax balances accurately to ${amount_cents/100:,.2f} (8.0% tax).",
+             "evidence": f"${sub/100:,.2f} + ${tax/100:,.2f} = ${amount_cents/100:,.2f}"},
+            {"id": "structure_chronology", "label": "Commercial invoice & payment proof", "status": "pass", "impact": 2,
+             "detail": "Contains verified commercial invoice markers (reference ID, date, and settled payment proof).",
+             "evidence": f"Ref {invoice_no} · Payment: {payment}"},
+            {"id": "security_policy", "label": "Adversarial tamper & policy guard", "status": "pass", "impact": 0,
+             "detail": "Clean of hidden text, prompt-injection payloads, and restricted expense categories.",
+             "evidence": "Policy aligned"},
+        ],
+        "flags": [],
+        "extracted": {
+            "merchant": merchant,
+            "amount_cents": amount_cents,
+            "subtotal_cents": sub,
+            "tax_cents": tax,
+            "incurred_on": incurred_on.isoformat(),
+            "invoice_number": invoice_no,
+            "payment_method": payment,
+            "tax_id": "EIN 94-3829104",
+            "line_items": [],
+        },
+        "file_meta": {"file_name": file_name, "mime": "image/svg+xml", "byte_size": 2140, "pdf_pages": None, "pdf_producer": "", "pdf_creator": ""},
+    }
+
+
+def _flagged_analysis(tag: str, *, merchant: str, amount_cents: int, incurred_on: date, now: datetime, file_name: str) -> dict:
+    rhash = _seed_hash(tag)
+    return {
+        "verdict": "likely_fake",
+        "score": 26,
+        "risk_level": "critical",
+        "recommendation": "High forgery risk — reject or request original vendor PDF",
+        "summary": "Receipt total ($640.00) does NOT match subtotal + tax ($216.00) and Adobe Photoshop editing metadata was detected.",
+        "engine": "forensic-engine",
+        "receipt_hash": rhash,
+        "analyzed_at": now.isoformat(),
+        "pass_count": 2,
+        "warn_count": 1,
+        "fail_count": 3,
+        "checks": [
+            {"id": "duplicate_check", "label": "Cryptographic duplicate fingerprint", "status": "pass", "impact": 0,
+             "detail": "Unique receipt fingerprint — no duplicate claims found.", "evidence": f"SHA-256 {rhash[:16]}…"},
+            {"id": "file_integrity", "label": "File signature & binary integrity", "status": "pass", "impact": 0,
+             "detail": "Valid document container.", "evidence": f"image/svg+xml · {file_name}"},
+            {"id": "metadata_forensics", "label": "Metadata & editing-tool forensics", "status": "fail", "impact": -38,
+             "detail": "Adobe Photoshop image editor signature detected in file metadata", "evidence": "Detected signatures: Photoshop"},
+            {"id": "math_audit", "label": "Line-item & tax math reconciliation", "status": "fail", "impact": -42,
+             "detail": "Receipt total ($640.00) does NOT match subtotal + tax ($216.00) — $424.00 discrepancy!",
+             "evidence": "Subtotal $200.00 + Tax $16.00 ≠ Total $640.00"},
+            {"id": "structure_chronology", "label": "Commercial invoice & payment proof", "status": "fail", "impact": -30,
+             "detail": "Document is marked as Draft or Unpaid", "evidence": 'Matched wording: "DRAFT INVOICE"'},
+            {"id": "security_policy", "label": "Adversarial tamper & policy guard", "status": "warn", "impact": -8,
+             "detail": "Missing standard settled payment authorization code.", "evidence": "No card/bank settlement ID"},
+        ],
+        "flags": [
+            "Adobe Photoshop image editor signature detected in file metadata",
+            "Receipt total ($640.00) does NOT match subtotal + tax ($216.00) — $424.00 discrepancy!",
+            "Document is marked as Draft or Unpaid",
+        ],
+        "extracted": {
+            "merchant": merchant,
+            "amount_cents": amount_cents,
+            "subtotal_cents": 20_000,
+            "tax_cents": 1_600,
+            "incurred_on": incurred_on.isoformat(),
+            "invoice_number": "",
+            "payment_method": "",
+            "tax_id": "",
+            "line_items": [],
+        },
+        "file_meta": {"file_name": file_name, "mime": "image/svg+xml", "byte_size": 1820, "pdf_pages": None, "pdf_producer": "Adobe Photoshop CC", "pdf_creator": ""},
+    }
+
+
 def seed_workplace(
     store,
     lc,
@@ -31,8 +145,9 @@ def seed_workplace(
     project_id: str,
     id_fn: Callable[[str], str] = lambda s: s,
 ) -> None:
-    """Idempotently seeds reimbursements, leave requests, and strict team-scoped chat conversations."""
-    if ws.list_claims(store, org_id, project_id):
+    """Idempotently seeds reimbursements, leave requests, and strict team-scoped chat conversations (and backfills v2 upgrades)."""
+    existing_claims = ws.list_claims(store, org_id, project_id)
+    if existing_claims and any(c.get("ai_analysis") for c in existing_claims):
         return
 
     today = date.today()
@@ -59,6 +174,13 @@ def seed_workplace(
             "receipt_uri": "builtin://keychron-dell-invoice.svg",
             "receipt_name": "keychron_dell_invoice.svg",
             "receipt_mime": "image/svg+xml",
+            "receipt_hash": _seed_hash("clm-vijay-paid"),
+            "ai_analysis": _authentic_analysis(
+                "clm-vijay-paid", merchant="Keychron & Dell Direct", amount_cents=42_000,
+                incurred_on=today - timedelta(days=9), invoice_no="INV-KD-98412",
+                payment="Visa ending in 4242", score=97, now=now - timedelta(days=9),
+                file_name="keychron_dell_invoice.svg",
+            ),
             "status": "paid",
             "reviewer_id": u_priya,
             "review_note": "Approved under Day-1 home office setup allowance.",
@@ -76,6 +198,13 @@ def seed_workplace(
             "receipt_uri": "builtin://oreilly-books.svg",
             "receipt_name": "oreilly_books_receipt.svg",
             "receipt_mime": "image/svg+xml",
+            "receipt_hash": _seed_hash("clm-vijay-approved"),
+            "ai_analysis": _authentic_analysis(
+                "clm-vijay-approved", merchant="O'Reilly & Pragmatic Bookshelf", amount_cents=14_900,
+                incurred_on=today - timedelta(days=5), invoice_no="ORD-OR-77219",
+                payment="Mastercard **** 8810", score=96, now=now - timedelta(days=5),
+                file_name="oreilly_books_receipt.svg",
+            ),
             "status": "approved",
             "reviewer_id": u_priya,
             "review_note": "Queued for Friday payroll payout.",
@@ -93,6 +222,13 @@ def seed_workplace(
             "receipt_uri": "builtin://sonic-fiber-bill.svg",
             "receipt_name": "sonic_fiber_nov.svg",
             "receipt_mime": "image/svg+xml",
+            "receipt_hash": _seed_hash("clm-vijay-pending"),
+            "ai_analysis": _authentic_analysis(
+                "clm-vijay-pending", merchant="Sonic Fiber Broadband", amount_cents=7_900,
+                incurred_on=today - timedelta(days=1), invoice_no="INV-SF-202611",
+                payment="AutoPay Visa **** 4242", score=95, now=now - timedelta(hours=14),
+                file_name="sonic_fiber_nov.svg",
+            ),
             "status": "pending",
             "created_at": now - timedelta(hours=14),
         },
@@ -107,8 +243,35 @@ def seed_workplace(
             "receipt_uri": "builtin://cncf-ckad-exam.svg",
             "receipt_name": "cncf_ckad_voucher.svg",
             "receipt_mime": "image/svg+xml",
+            "receipt_hash": _seed_hash("clm-sara-pending"),
+            "ai_analysis": _authentic_analysis(
+                "clm-sara-pending", merchant="CNCF Linux Foundation", amount_cents=39_500,
+                incurred_on=today - timedelta(days=2), invoice_no="INV-CNCF-44108",
+                payment="Stripe Paid · Visa **** 1928", score=98, now=now - timedelta(hours=22),
+                file_name="cncf_ckad_voucher.svg",
+            ),
             "status": "pending",
             "created_at": now - timedelta(hours=22),
+        },
+        {
+            "claim_id": id_fn("clm-tom-flagged"),
+            "user_id": u_tom,
+            "category": "equipment",
+            "merchant": "Apex Desk Pro",
+            "description": "Standing desk converter (requires manual verification — math & editor alert)",
+            "amount_cents": 64_000,
+            "incurred_on": today - timedelta(days=1),
+            "receipt_uri": "builtin://flagged-desk-draft.svg",
+            "receipt_name": "apex_desk_edited_draft.svg",
+            "receipt_mime": "image/svg+xml",
+            "receipt_hash": _seed_hash("clm-tom-flagged"),
+            "ai_analysis": _flagged_analysis(
+                "clm-tom-flagged", merchant="Apex Desk Pro", amount_cents=64_000,
+                incurred_on=today - timedelta(days=1), now=now - timedelta(hours=6),
+                file_name="apex_desk_edited_draft.svg",
+            ),
+            "status": "pending",
+            "created_at": now - timedelta(hours=6),
         },
         {
             "claim_id": id_fn("clm-arjun-paid"),
@@ -121,6 +284,13 @@ def seed_workplace(
             "receipt_uri": "builtin://logitech-gear.svg",
             "receipt_name": "logitech_setup.svg",
             "receipt_mime": "image/svg+xml",
+            "receipt_hash": _seed_hash("clm-arjun-paid"),
+            "ai_analysis": _authentic_analysis(
+                "clm-arjun-paid", merchant="Logitech Store", amount_cents=24_800,
+                incurred_on=today - timedelta(days=3), invoice_no="ORD-LG-55102",
+                payment="Apple Pay · Amex **** 3001", score=96, now=now - timedelta(days=3),
+                file_name="logitech_setup.svg",
+            ),
             "status": "paid",
             "reviewer_id": u_priya,
             "review_note": "Reimbursed.",
@@ -129,7 +299,14 @@ def seed_workplace(
         },
     ]
     for row in claims:
-        ws.create_claim(store, org_id=org_id, project_id=project_id, **row)
+        created = ws.create_claim(store, org_id=org_id, project_id=project_id, **row)
+        if created and not created.get("ai_analysis") and row.get("ai_analysis"):
+            ws.update_claim_analysis(
+                store,
+                row["claim_id"],
+                ai_analysis=row["ai_analysis"],
+                receipt_hash=row.get("receipt_hash"),
+            )
 
     # 2. Leave Portal & Balance Planner (Time off)
     past_mon = _next_weekday(today - timedelta(days=10))
@@ -152,6 +329,7 @@ def seed_workplace(
             "days": 2.0,
             "reason": "Apartment move-in & utility setup",
             "handover_to": u_ravi,
+            "handover_notes": "All unit tests green on feat/label-check; Ravi watching staging alerts.",
             "status": "approved",
             "reviewer_id": u_priya,
             "review_note": "Enjoy the new place!",
@@ -168,6 +346,7 @@ def seed_workplace(
             "days": 2.0,
             "reason": "Family wedding travel",
             "handover_to": u_ravi,
+            "handover_notes": "PR #12 initContainer validation draft pushed; Ravi has branch context & test fixtures.",
             "status": "pending",
             "created_at": now - timedelta(hours=9),
         },
@@ -181,6 +360,7 @@ def seed_workplace(
             "days": 3.0,
             "reason": "Coastal hike & recharge",
             "handover_to": u_meera,
+            "handover_notes": "Webhook latency dashboard pinned in #admission-webhooks; Meera owns p99 triage.",
             "status": "approved",
             "reviewer_id": u_priya,
             "review_note": "Approved — Meera covering webhook reviews.",
@@ -196,6 +376,7 @@ def seed_workplace(
             "half_day": False,
             "days": 1.0,
             "reason": "Personal appointment",
+            "handover_notes": "Policy Engine on-call covered by Tom for the afternoon.",
             "status": "approved",
             "reviewer_id": u_priya,
             "reviewed_at": now - timedelta(days=1),
@@ -210,6 +391,7 @@ def seed_workplace(
             "half_day": True,
             "days": 0.5,
             "reason": "Morning DMV appointment",
+            "handover_notes": "Back online by 1:00 PM for webhook PR walkthrough.",
             "status": "pending",
             "created_at": now - timedelta(hours=5),
         },
@@ -226,7 +408,7 @@ def seed_workplace(
         kind="project",
         slug="general",
         name="general",
-        topic="Project-wide announcements, standups & architecture sync",
+        topic="Project-wide announcements, live polls, standups & architecture sync",
         created_by=u_priya,
         created_at=now - timedelta(days=14),
     )
@@ -238,7 +420,7 @@ def seed_workplace(
         kind="project",
         slug="ship-log",
         name="ship-log",
-        topic="Merged PRs, KT highlights & weekly wins",
+        topic="Merged PRs, KT highlights & weekly engineering wins",
         created_by=u_priya,
         created_at=now - timedelta(days=14),
     )
@@ -298,7 +480,7 @@ def seed_workplace(
         project_id=project_id,
         channel_id=ch_general["id"],
         sender_id=u_priya,
-        body="Morning team! Reminder: submit equipment & learning bills in Wallet before Friday payroll cutoff, and log December PTO in Time off.",
+        body="Morning team! Reminder: upload equipment & learning receipts in **Wallet** before Friday payroll cutoff (our new AI Bill Forensics scanner verifies invoices instantly!), and log upcoming PTO in **Time off**.",
         pinned=True,
         reactions={"👍": [u_ravi, u_vijay, u_sara], "✅": [u_meera]},
         created_at=now - timedelta(hours=18),
@@ -310,11 +492,31 @@ def seed_workplace(
         project_id=project_id,
         channel_id=ch_general["id"],
         sender_id=u_sara,
-        body="Just uploaded my CKAD exam voucher in Wallet — super smooth!",
+        body="Just uploaded my CKAD exam voucher in Wallet — scored **98/100 Authentic** in under a second!",
         parent_id=m_gen_1["id"],
-        attachment={"kind": "wallet", "label": "CKAD Exam Voucher · $395.00", "href": "/wallet", "meta": "Pending review"},
-        reactions={"🎉": [u_priya, u_vijay]},
+        attachment={"kind": "wallet", "label": "CKAD Exam Voucher · $395.00", "href": "/wallet", "meta": "AI Verified · 98/100"},
+        reactions={"🎉": [u_priya, u_vijay], "🚀": [u_ravi]},
         created_at=now - timedelta(hours=16),
+    )
+    ws.create_message(
+        store,
+        message_id=id_fn("cmsg-gen-poll"),
+        org_id=org_id,
+        project_id=project_id,
+        channel_id=ch_general["id"],
+        sender_id=u_priya,
+        body="Quick pulse check for Friday's Engineering Architecture Demo — which deep-dive should we run first?",
+        poll={
+            "question": "Friday Engineering Demo — First Deep-Dive?",
+            "multiple": False,
+            "options": [
+                {"id": "opt-1", "label": "Policy Engine initContainer Guardrails", "votes": [u_ravi, u_vijay]},
+                {"id": "opt-2", "label": "Webhook p99 Latency Profiling (<120ms)", "votes": [u_meera, u_sara, u_arjun]},
+                {"id": "opt-3", "label": "AI Bill Forensics & Receipt Verification Lab", "votes": [u_priya, u_tom]},
+            ],
+        },
+        reactions={"🔥": [u_vijay, u_sara]},
+        created_at=now - timedelta(hours=5),
     )
 
     # Messages in #ship-log
@@ -340,8 +542,9 @@ def seed_workplace(
         project_id=project_id,
         channel_id=ch_engine["id"],
         sender_id=u_ravi,
-        body="Rule of thumb for Policy Engine PRs: check_privileged and check_labels always return violation strings — never raise inside validation.",
+        body="Rule of thumb for Policy Engine PRs: `check_privileged` and `check_labels` always return violation strings — never raise inside validation.\n```python\ndef check_privileged(pod: dict) -> list[str]:\n    containers = pod.get('containers', []) + pod.get('initContainers', [])\n    return [f\"{c['name']}: privileged\" for c in containers if c.get('privileged')]\n```",
         attachment={"kind": "code", "label": "engine/validate.py · check_privileged", "href": "/code", "meta": "Core invariant"},
+        metadata={"kind": "decision", "title": "Validation functions return violation lists, never raise"},
         reactions={"🔥": [u_vijay, u_tom], "✅": [u_priya]},
         pinned=True,
         created_at=now - timedelta(hours=11),
@@ -353,7 +556,7 @@ def seed_workplace(
         project_id=project_id,
         channel_id=ch_engine["id"],
         sender_id=u_vijay,
-        body="Got it! Extending check_privileged to inspect spec.initContainers now — will push a draft PR before standup.",
+        body="Got it @Ravi! Extending `check_privileged` to inspect `spec.initContainers` now — will push a draft PR before standup.",
         parent_id=m_eng_1["id"],
         attachment={"kind": "task", "label": "Issue #12 · Validate privileged init containers", "href": "/tasks", "meta": "In progress"},
         reactions={"👍": [u_ravi]},
@@ -366,8 +569,9 @@ def seed_workplace(
         project_id=project_id,
         channel_id=ch_engine["id"],
         sender_id=u_tom,
-        body="Ping me when the branch is up, happy to pair-test the initContainer fixtures with you!",
-        reactions={"❤️": [u_vijay]},
+        body="Ping me when the branch is up @Vijay — happy to pair-test the `initContainer` fixtures with you in a quick Huddle!",
+        parent_id=m_eng_1["id"],
+        reactions={"❤️": [u_vijay], "🚀": [u_ravi]},
         created_at=now - timedelta(hours=2),
     )
 
@@ -379,7 +583,8 @@ def seed_workplace(
         project_id=project_id,
         channel_id=ch_webhooks["id"],
         sender_id=u_meera,
-        body="Admission Webhooks squad sync: keep webhook handler p99 below 120ms so API server retries never cascade.",
+        body="Admission Webhooks squad sync: keep webhook handler p99 below **120ms** so API server retries never cascade.",
+        metadata={"kind": "decision", "title": "Webhook latency budget: p99 < 120ms"},
         pinned=True,
         reactions={"✅": [u_sara, u_arjun]},
         created_at=now - timedelta(hours=10),
@@ -391,7 +596,7 @@ def seed_workplace(
         project_id=project_id,
         channel_id=ch_webhooks["id"],
         sender_id=u_arjun,
-        body="Local webhook test suite is green on my machine! Ready to pick my first issue with Meera.",
+        body="Local webhook test suite is green on my machine! Ready to pick my first issue with @Meera.",
         reactions={"🎉": [u_meera, u_sara]},
         created_at=now - timedelta(hours=4),
     )
@@ -409,6 +614,9 @@ def seed_workplace(
         reactions={"👍": [u_vijay]},
         created_at=now - timedelta(hours=3),
     )
+
+    # Bookmark Ravi's pinned invariant message for Vijay so Bookmarks tab is immediately populated
+    ws.toggle_bookmark(store, org_id, project_id, m_eng_1["id"], u_vijay)
 
     # Mark Vijay's general read slightly earlier so #policy-engine and DM show crisp unread badges on first visit
     ws.mark_channel_read(store, org_id, project_id, ch_general["id"], u_vijay, at=now - timedelta(hours=1))

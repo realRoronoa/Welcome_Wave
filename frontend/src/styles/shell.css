@@ -20,7 +20,7 @@ html.ww-app { scrollbar-gutter: stable; }
 /* nothing the browser scrolls to lands under the sticky bar (52 px; the phone's top bar is 56 px): a control reached by Tab
    stops 12 px below it, an anchor or a section 16 px. Margins on the targets, not scroll-padding on the root, so tabbing
    into the bar itself never scrolls the page. :where keeps each page's own value (an accordion, a chat turn) in charge. */
-.shell { --bar-h: 52px; }
+.shell { --bar-h: 58px; }
 @media (max-width: 899px) { .shell { --bar-h: 56px; } }
 :where(.shell main) :where(a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])) { scroll-margin-top: calc(var(--bar-h) + 12px); }
 :where(.shell main) :where([id]) { scroll-margin-top: calc(var(--bar-h) + 16px); }
@@ -33,21 +33,16 @@ main a:not([class]):hover { text-decoration-color: currentColor; }
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; }
 
 /* ---------- layout ---------- */
-.shell { grid-template-columns: 240px minmax(0, 1fr); }
+.shell { grid-template-columns: 252px minmax(0, 1fr); }
 .shell > .rail { grid-column: 1; grid-row: 1; }
 .shell > .stage { grid-column: 2; grid-row: 1; }
 .topbar, .scrim { display: none; }
 .stage { position: relative; min-width: 0; isolation: isolate; }
 
 /* ---------- desktop top bar: where you are (project / page), search, notifications ---------- */
-/* an opaque surface, not a backdrop blur: a blur under a sticky bar is redone on every scroll frame (it tripled the GPU's
-   work while scrolling), and over the page's own colour the two read the same */
-.stage-bar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 1rem; height: 52px; padding: 0 clamp(1.25rem, 3.5vw, 2.75rem);
-  background: var(--steel); border-bottom: 1px solid transparent; }
-/* the bar's hairline appears once the page scrolls under it: a scroll-driven opacity (the compositor runs it, no script), or
-   where that is missing or motion is reduced, html.ww-scrolled from one passive listener (src/scroll.ts). It sits on the
-   bar's own (transparent) border, so the bar is the same size either way. */
-.stage-bar::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--line); opacity: 0; pointer-events: none; }
+.stage-bar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 1rem; height: 58px; padding: 0 clamp(1.5rem, 3.5vw, 3rem);
+  background: var(--steel); border-bottom: 1px solid var(--line); }
+.stage-bar::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--line-strong); opacity: 0; pointer-events: none; }
 .ww-scrolled .stage-bar::after { opacity: 1; }
 @supports (animation-timeline: scroll()) {
   @media (prefers-reduced-motion: no-preference) {
@@ -56,16 +51,16 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 }
 @keyframes bar-edge { to { opacity: 1; } }
 .crumbs { min-width: 0; }
-.crumbs ol { display: flex; align-items: center; gap: .5rem; margin: 0; padding: 0; list-style: none; font-size: .84rem; white-space: nowrap; }
+.crumbs ol { display: flex; align-items: center; gap: .55rem; margin: 0; padding: 0; list-style: none; font-size: .85rem; white-space: nowrap; }
 .crumbs li { color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; }
-.crumbs li + li::before { content: "/"; margin-right: .5rem; color: var(--line-strong); }
-.crumbs li[aria-current="page"] { color: var(--ink); font-weight: 550; }
-.stage-bar-end { margin-left: auto; display: flex; align-items: center; gap: .5rem; }
-.demo-tag { font: 500 .68rem/1 var(--code); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); padding: .3rem .5rem;
-  border: 1px solid var(--ink-soft); background: transparent; border-radius: 999px; cursor: default; } /* an ink outline, not a colour */
-button.bar-search { display: inline-flex; align-items: center; gap: .5rem; width: 240px; height: 32px; padding: 0 .35rem 0 .65rem; background: var(--surface);
-  color: var(--ink-muted); box-shadow: inset 0 0 0 1px var(--line); font-size: .82rem; font-weight: 450; text-align: left; transition: box-shadow .15s, color .15s; }
-button.bar-search:hover { background: var(--surface); color: var(--ink-soft); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.crumbs li + li::before { content: "/"; margin-right: .55rem; color: var(--line-strong); }
+.crumbs li[aria-current="page"] { color: var(--ink); font-weight: 600; }
+.stage-bar-end { margin-left: auto; display: flex; align-items: center; gap: .6rem; }
+.demo-tag { font: 500 .68rem/1 var(--code); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); padding: .32rem .55rem;
+  border: 1px solid var(--line-strong); background: var(--surface); border-radius: 999px; cursor: default; }
+button.bar-search { display: inline-flex; align-items: center; gap: .55rem; width: 256px; height: 34px; padding: 0 .4rem 0 .75rem; background: var(--surface);
+  color: var(--ink-soft); border-radius: 10px; box-shadow: var(--shadow-xs), inset 0 0 0 1px var(--line-strong); font-size: .82rem; font-weight: 400; text-align: left; transition: box-shadow .15s, color .15s, border-color .15s; }
+button.bar-search:hover { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-s), inset 0 0 0 1px var(--line-hover); }
 button.bar-search:active:not(:disabled) { transform: none; }
 .bar-search span:not(.bar-search-keys) { flex: 1; }
 .bar-search-keys { display: inline-flex; gap: 2px; }
@@ -83,7 +78,7 @@ button.bar-search:active:not(:disabled) { transform: none; }
 /* ---------- page header: title, one line, actions on the right ---------- */
 .page-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 1.5rem; align-items: end; max-width: none; margin-bottom: 1.75rem; }
 .page-head > * { grid-column: 1; max-width: 72ch; }
-.page-head h1 { font-size: 1.5rem; letter-spacing: -.024em; font-weight: 650; margin: 0; }
+.page-head h1 { font-size: 1.55rem; letter-spacing: -.028em; font-weight: 600; margin: 0; }
 .page-head > p { margin: .35rem 0 0; color: var(--ink-soft); font-size: .9rem; line-height: 1.55; }
 .page-head > .back { justify-self: start; }
 /* the project name above every page title, so the H1 sits at the same height on every route */
@@ -103,14 +98,14 @@ main h1:focus { outline: none; }
 .page-head .page-actions button.small { margin-left: 0; }
 
 /* ---------- rail ---------- */
-.rail { padding: .95rem .6rem .8rem; gap: 0; overflow-x: hidden; } /* nothing in the rail may scroll it sideways */
-.rail .brand { border-radius: var(--radius-s); transition: opacity .15s; }
-.rail .brand:hover { opacity: .85; }
+.rail { padding: 1.05rem .7rem .9rem; gap: 0; overflow-x: hidden; } /* nothing in the rail may scroll it sideways */
+.rail .brand { border-radius: var(--radius-s); }
+.rail .brand:hover { color: var(--rail-bright); }
 .rail .brand:hover .logo-s, .topbar .brand:hover .logo-s { animation-name: logo-wave; animation-duration: .56s; animation-timing-function: var(--ease-out); } /* styles.css */
 
 .rail-search { display: flex; align-items: center; gap: .55rem; width: 100%; margin: 0 0 .6rem; padding: .48rem .45rem .48rem .7rem;
   background: transparent; color: var(--rail-mute); border: 1px solid var(--rail-line); border-radius: var(--radius-s); box-shadow: none;
-  font-size: .92rem; font-weight: 450; text-align: left; transition: border-color .15s, color .15s, background .15s; }
+  font-size: .92rem; font-weight: 400; text-align: left; transition: border-color .15s, color .15s, background .15s; }
 .rail-search:hover { background: var(--rail-hover); border-color: var(--rail-faint); color: var(--rail-text); }
 .rail-search span:not(.rail-search-keys) { flex: 1; }
 .rail-search svg { flex: none; }
@@ -118,7 +113,7 @@ main h1:focus { outline: none; }
 .rail .kbd { background: var(--rail-2); color: var(--rail-mute); border-color: var(--rail-line); }
 
 /* one column no wider than the rail: a long label shortens with an ellipsis instead of pushing its hint out of sight */
-.rail-nav { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; }
+.rail-nav { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-bottom: .5rem; }
 .rail-nav ul { gap: 2px; grid-template-columns: minmax(0, 1fr); }
 .rail li a, .rail .rail-link { position: relative; z-index: 1; }
 /* the badge or hint sits a little closer to the label than the icon does, so "Onboarding health" keeps its hint in 240px */
@@ -130,8 +125,8 @@ main h1:focus { outline: none; }
 
 /* one highlight that glides between items */
 .rail-mark { position: absolute; left: 0; right: 0; top: 0; height: 0; z-index: 0; pointer-events: none; opacity: 0; border-radius: var(--radius-s);
-  background: var(--rail-active); }
-.rail-mark::before { content: ""; position: absolute; left: 0; top: 22%; bottom: 22%; width: 2px; border-radius: 2px; background: var(--rail-accent); }
+  background: var(--rail-active); box-shadow: var(--shadow-xs), inset 0 0 0 1px var(--rail-line); }
+.rail-mark::before { content: ""; position: absolute; left: 3px; top: 22%; bottom: 22%; width: 2.5px; border-radius: 2px; background: var(--rail-accent); }
 .rail-mark.on { opacity: 1; }
 .rail-mark.ready { transition: transform .38s var(--ease-out), height .38s var(--ease-out), opacity .2s; }
 
@@ -175,8 +170,8 @@ main h1:focus { outline: none; }
 
 /* light / system / dark */
 .theme-switch { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); margin: 0; padding: 3px;
-  background: var(--rail-2); border: 1px solid var(--rail-line); border-radius: 8px; }
-.theme-thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 3); border-radius: 5px;
+  background: color-mix(in srgb, var(--rail-line) 55%, transparent); border: 1px solid var(--rail-line); border-radius: 10px; }
+.theme-thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 3); border-radius: 7px;
   background: var(--rail-hover-2); box-shadow: inset 0 0 0 1px var(--rail-line), var(--shadow-xs);
   transform: translateX(calc(var(--at, 0) * 100%)); transition: transform .32s var(--ease-out); }
 .theme-switch button { position: relative; z-index: 1; display: grid; place-items: center; padding: .34rem 0; background: none; box-shadow: none;
@@ -214,7 +209,7 @@ main h1:focus { outline: none; }
   transition: background .15s; }
 .notif-panel li button.notif-item:hover, .notif-panel li button.notif-item:focus-visible { background: var(--surface-2); }
 .notif-panel li button.notif-item.unread { color: var(--ink); }
-.notif-panel li button.notif-item.unread .notif-text { font-weight: 550; }
+.notif-panel li button.notif-item.unread .notif-text { font-weight: 500; }
 .notif-icon { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-soft); }
 .notif-item.unread .notif-icon { color: var(--ink); background: var(--surface-2); border-color: var(--line-strong); }
 .notif-item.k-incident .notif-icon { color: var(--rec); background: var(--rec-wash); border-color: var(--rec-line); }
@@ -246,7 +241,7 @@ main h1:focus { outline: none; }
   .shell { display: block; }
   .topbar { display: flex; align-items: center; gap: .35rem; position: sticky; top: 0; z-index: 25; height: 56px; padding: 0 .6rem;
     background: var(--rail); color: var(--rail-bright); border-bottom: 1px solid var(--rail-line); }
-  .topbar .brand { display: inline-flex; align-items: center; gap: .55rem; color: var(--rail-bright); font-weight: 650; font-size: .98rem;
+  .topbar .brand { display: inline-flex; align-items: center; gap: .55rem; color: var(--rail-bright); font-weight: 600; font-size: .98rem;
     letter-spacing: -.015em; text-decoration: none; padding: .25rem; border-radius: var(--radius-s); }
   .topbar :focus-visible { outline-color: var(--rail-accent); }
   .topbar-end { margin-left: auto; display: flex; align-items: center; gap: .15rem; }
@@ -315,7 +310,7 @@ button.demo-clock-btn svg { color: var(--ink-soft); }
 .demo-clock-top select { max-width: 150px; padding: .3rem 1.8rem .3rem .55rem; font-size: .8rem; color: var(--ink); background-position: right .5rem center; }
 .demo-clock-k { margin: 0; font-size: .68rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-soft); }
 .demo-clock-day { margin: 0; display: flex; align-items: baseline; gap: .4rem; }
-.demo-clock-day strong { font-size: 1.65rem; line-height: 1; font-weight: 650; letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
+.demo-clock-day strong { font-size: 1.65rem; line-height: 1; font-weight: 600; letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
 .demo-clock-day span { font-size: .86rem; color: var(--ink-soft); }
 .demo-clock-bar { position: relative; height: 4px; border-radius: 999px; background: var(--line); }
 .demo-clock-bar i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--primary-fill); transition: width .5s var(--ease-out); }

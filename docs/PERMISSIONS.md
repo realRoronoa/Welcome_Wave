@@ -243,19 +243,31 @@ nobody gets through; `404-ok` means the demo has no such resource, so 404 counts
 | POST | /api/voice/actions/{action_id}/approve | no | no | no | own | no | 404-ok; explicit confirmation executes only the hire's pending proposal |
 | POST | /api/voice/actions/{action_id}/decline | no | no | no | own | no | 404-ok; declines only the hire's pending proposal |
 | GET | /api/reimbursements/summary | yes | yes | yes | yes | no | caller's company reimbursement allowance, category breakdown and claims; managers and admins also receive the project's review queue |
-| POST | /api/reimbursements/parse-receipt | yes | yes | yes | yes | no | extracts merchant, amount, date and category from an uploaded bill |
-| POST | /api/reimbursements | yes | yes | yes | yes | no | submits a bill with receipt attachment; strictly enforced against category and total allowance caps |
+| POST | /api/reimbursements/parse-receipt | yes | yes | yes | yes | no | extracts fields and runs 7-layer AI forensic authenticity verification on an uploaded bill |
+| POST | /api/reimbursements | yes | yes | yes | yes | no | submits a bill with receipt attachment and forensic audit; strictly enforced against category and total allowance caps |
 | GET | /api/reimbursements/{claim_id}/receipt | yes | yes | own | own | no | 404-ok; the claim's owner and the project's managers or admins |
+| POST | /api/reimbursements/{claim_id}/analyze | yes | yes | own | own | no | 404-ok; re-runs 7-layer AI forensic authenticity verification on an existing claim's receipt |
+| POST | /api/reimbursements/{claim_id}/cancel | own | own | own | own | no | 404-ok; only the requester may withdraw their own pending reimbursement claim |
 | POST | /api/reimbursements/{claim_id}/decide | yes | yes | no | no | no | approves, marks paid or rejects a claim; self-approval by a non-admin manager is refused |
+| GET | /api/reimbursements/export.csv | yes | yes | yes | yes | no | exports caller's reimbursement ledger (or the project's ledger for managers and admins) as CSV |
 | PATCH | /api/reimbursements/policies | yes | no | no | no | no | updates annual category reimbursement caps for the organisation |
 | GET | /api/leave/summary | yes | yes | yes | yes | no | caller's leave balances, requests and team out-of-office calendar; managers and admins also receive pending approvals |
 | POST | /api/leave/requests | yes | yes | yes | yes | no | strictly enforces business days, non-past dates, handover coverage, non-overlap, balance caps and squad concurrency |
 | POST | /api/leave/requests/{leave_id}/cancel | own | own | own | own | no | 404-ok; only the requester may cancel their own pending or future approved leave |
 | POST | /api/leave/requests/{leave_id}/decide | yes | yes | no | no | no | managers and admins approve or decline leave; self-approval by a non-admin manager is refused |
+| PATCH | /api/leave/policies | yes | no | no | no | no | updates annual leave allowances and streak limits for the organisation |
 | GET | /api/team-chat/channels | yes | yes | yes | yes | no | returns only channels the caller is permitted to view (project rooms, their assigned team's private room, and their own DMs) |
+| GET | /api/team-chat/context | yes | yes | yes | yes | no | returns live project code files, tasks, bills and upcoming leave for dynamic chat context cards |
+| POST | /api/team-chat/channels | yes | yes | yes | yes | no | creates a new project channel or private squad room inside a team the caller belongs to |
 | POST | /api/team-chat/dm | yes | yes | yes | yes | no | opens or returns a 1:1 direct-message channel with another active member of the project |
 | GET | /api/team-chat/channels/{channel_id}/messages | yes | yes | own | own | no | strictly scoped: a private team channel refuses hires and mentors of other teams with 403 |
-| POST | /api/team-chat/channels/{channel_id}/messages | yes | yes | own | own | no | posts to a channel the caller belongs to; refuses cross-team access with 403 |
+| POST | /api/team-chat/channels/{channel_id}/messages | yes | yes | own | own | no | posts text, cards, decisions, or live polls to a channel the caller belongs to; refuses cross-team access with 403 |
+| POST | /api/team-chat/channels/{channel_id}/huddle | yes | yes | own | own | no | joins, leaves, or toggles mic/hand in a live squad huddle inside an accessible channel |
+| POST | /api/team-chat/channels/{channel_id}/summarize | yes | yes | own | own | no | generates a channel catch-up digest (decisions, action items, blockers) for an accessible channel |
+| PATCH | /api/team-chat/messages/{chat_message_id} | own | own | own | own | no | 404-ok; only the sender may edit their own message |
+| DELETE | /api/team-chat/messages/{chat_message_id} | yes | yes | own | own | no | last; 404-ok; sender, managers, or admins may delete a message inside an accessible channel |
+| POST | /api/team-chat/messages/{chat_message_id}/vote | yes | yes | own | own | no | votes or toggles a choice on a live poll inside an accessible channel |
+| POST | /api/team-chat/messages/{chat_message_id}/bookmark | yes | yes | own | own | no | saves or unsaves a message bookmark for the caller inside an accessible channel |
 | POST | /api/team-chat/messages/{chat_message_id}/react | yes | yes | own | own | no | toggles an emoji reaction inside a channel the caller may access |
 | POST | /api/team-chat/messages/{chat_message_id}/pin | yes | yes | own | no | no | managers, admins and the squad's mentor pin or unpin highlights in their channel |
 | POST | /internal/lifecycle/tick | n/a | n/a | n/a | n/a | n/a | Cloud Scheduler (OIDC) |

@@ -22,6 +22,18 @@ DEFAULT_LEAVE_POLICIES: dict[str, dict] = {
 
 _lock = threading.RLock()
 
+_MEM_TABLES = (
+    "reimbursement_policies",
+    "reimbursement_claims",
+    "leave_policies",
+    "leave_requests",
+    "team_channels",
+    "team_messages",
+    "team_channel_reads",
+    "team_message_bookmarks",
+    "team_huddles",
+)
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -47,15 +59,7 @@ def _inner(store):
 
 def _mem(store) -> dict[str, dict]:
     state = _inner(store).__dict__.setdefault("workplace_rows", {})
-    for key in (
-        "reimbursement_policies",
-        "reimbursement_claims",
-        "leave_policies",
-        "leave_requests",
-        "team_channels",
-        "team_messages",
-        "team_channel_reads",
-    ):
+    for key in _MEM_TABLES:
         state.setdefault(key, {})
     return state
 
@@ -87,6 +91,17 @@ def _clean_val(v):
 
 def _clean(row: dict) -> dict:
     return {k: _clean_val(v) for k, v in row.items()}
+
+
+def _as_json_obj(v, default=None):
+    if v is None:
+        return default
+    if isinstance(v, str):
+        try:
+            return json.loads(v)
+        except ValueError:
+            return default
+    return v
 
 
 # ---------------------------------------------------------------- Reimbursements
@@ -128,6 +143,7 @@ def upsert_reimbursement_policy(store, org_id: str, category: str, annual_limit_
 _CLAIM_PG_COLS = """
     c.id, c.org_id, c.project_id, c.user_id, c.category, c.merchant, c.description,
     c.amount_cents, c.currency, c.incurred_on, c.receipt_uri, c.receipt_name, c.receipt_mime,
+    c.receipt_hash, c.ai_analysis,
     c.status, c.reviewer_id, c.review_note, c.reviewed_at, c.created_at,
     (SELECT u.name FROM users u WHERE u.id = c.user_id) AS user_name,
     (SELECT CAST(u.role AS text) FROM users u WHERE u.id = c.user_id) AS user_role,
@@ -138,7 +154,14 @@ _CLAIM_PG_COLS = """
 def _shape_claim_mem(store, r: dict) -> dict:
     uname, urole = _user_meta(store, r.get("user_id"))
     rname, _ = _user_meta(store, r.get("reviewer_id"))
-    return _clean({**r, "user_name": uname, "user_role": urole, "reviewer_name": rname})
+    return _clean({
+        **r,
+        "receipt_hash": r.get("receipt_hash") or "",
+        "ai_analysis": _as_json_obj(r.get("ai_analysis"), None),
+        "user_name": uname,
+        "user_role": urole,
+        "reviewer_name": rname,
+    })
 
 
 def list_claims(store, org_id: str, project_id: str, *, user_id: str | None = None) -> list[dict]:
@@ -152,7 +175,7 @@ def list_claims(store, org_id: str, project_id: str, *, user_id: str | None = No
                 ORDER BY c.created_at DESC, c.id""",
             p=project_id, u=user_id,
         )
-        return [_clean(r) for r in rows]
+        return [_clean({**r, "ai_analysis": _as_json_obj(r.get("ai_analysis"), None)}) for r in rows]
     with _lock:
         rows = [
             dict(r)
@@ -168,7 +191,7 @@ def get_claim(store, claim_id: str) -> dict | None:
         if not _is_uuid(claim_id):
             return None
         row = store.one(f"SELECT {_CLAIM_PG_COLS} FROM reimbursement_claims c WHERE c.id = CAST(:i AS uuid)", i=claim_id)
-        return _clean(row) if row else None
+        return _clean({**row, "ai_analysis": _as_json_obj(row.get("ai_analysis"), None)}) if row else None
     with _lock:
         r = _mem(store)["reimbursement_claims"].get(claim_id)
         r = dict(r) if r else None
@@ -191,6 +214,8 @@ def create_claim(
     receipt_uri: str,
     receipt_name: str,
     receipt_mime: str,
+    receipt_hash: str = "",
+    ai_analysis: dict | None = None,
     status: str = "pending",
     reviewer_id: str | None = None,
     review_note: str = "",
@@ -204,15 +229,18 @@ def create_claim(
             """INSERT INTO reimbursement_claims (
                    id, org_id, project_id, user_id, category, merchant, description,
                    amount_cents, currency, incurred_on, receipt_uri, receipt_name, receipt_mime,
+                   receipt_hash, ai_analysis,
                    status, reviewer_id, review_note, reviewed_at, created_at
                ) VALUES (
                    CAST(:id AS uuid), CAST(:o AS uuid), CAST(:p AS uuid), CAST(:u AS uuid),
                    :cat, :m, :d, :amt, :cur, :dt, :uri, :rname, :rmime,
+                   :rhash, CAST(:ai AS jsonb),
                    :st, CAST(:rev AS uuid), :note, :rev_at, :at
                ) ON CONFLICT (id) DO NOTHING""",
             id=cid, o=org_id, p=project_id, u=user_id, cat=category, m=merchant, d=description,
             amt=int(amount_cents), cur=currency, dt=incurred_on, uri=receipt_uri, rname=receipt_name,
-            rmime=receipt_mime, st=status, rev=reviewer_id, note=review_note, rev_at=reviewed_at, at=at,
+            rmime=receipt_mime, rhash=receipt_hash, ai=json.dumps(ai_analysis) if ai_analysis is not None else None,
+            st=status, rev=reviewer_id, note=review_note, rev_at=reviewed_at, at=at,
         )
         return get_claim(store, cid) or {}
     with _lock:
@@ -221,12 +249,37 @@ def create_claim(
             "category": category, "merchant": merchant, "description": description,
             "amount_cents": int(amount_cents), "currency": currency, "incurred_on": incurred_on,
             "receipt_uri": receipt_uri, "receipt_name": receipt_name, "receipt_mime": receipt_mime,
+            "receipt_hash": receipt_hash, "ai_analysis": ai_analysis,
             "status": status, "reviewer_id": reviewer_id, "review_note": review_note,
             "reviewed_at": reviewed_at, "created_at": at,
         }
         _mem(store)["reimbursement_claims"].setdefault(cid, row)
     _announce(store, "wallet", org_id, project_id)
     return get_claim(store, cid) or {}
+
+
+def update_claim_analysis(store, claim_id: str, *, ai_analysis: dict, receipt_hash: str | None = None) -> dict | None:
+    if is_postgres(store):
+        if not _is_uuid(claim_id):
+            return None
+        store.run(
+            """UPDATE reimbursement_claims
+               SET ai_analysis = CAST(:ai AS jsonb),
+                   receipt_hash = COALESCE(NULLIF(:rh, ''), receipt_hash)
+               WHERE id = CAST(:i AS uuid)""",
+            ai=json.dumps(ai_analysis), rh=receipt_hash or "", i=claim_id,
+        )
+        return get_claim(store, claim_id)
+    with _lock:
+        r = _mem(store)["reimbursement_claims"].get(claim_id)
+        if not r:
+            return None
+        r["ai_analysis"] = ai_analysis
+        if receipt_hash:
+            r["receipt_hash"] = receipt_hash
+        org_id, project_id = r["org_id"], r["project_id"]
+    _announce(store, "wallet", org_id, project_id)
+    return get_claim(store, claim_id)
 
 
 def decide_claim(store, claim_id: str, *, status: str, reviewer_id: str, review_note: str = "") -> dict | None:
@@ -248,6 +301,24 @@ def decide_claim(store, claim_id: str, *, status: str, reviewer_id: str, review_
         org_id, project_id = r["org_id"], r["project_id"]
     _announce(store, "wallet", org_id, project_id)
     return get_claim(store, claim_id)
+
+
+def delete_claim(store, claim_id: str) -> dict | None:
+    existing = get_claim(store, claim_id)
+    if not existing:
+        return None
+    if is_postgres(store):
+        if not _is_uuid(claim_id):
+            return None
+        store.run("DELETE FROM reimbursement_claims WHERE id = CAST(:i AS uuid)", i=claim_id)
+        return existing
+    with _lock:
+        r = _mem(store)["reimbursement_claims"].pop(claim_id, None)
+        if not r:
+            return None
+        org_id, project_id = r["org_id"], r["project_id"]
+    _announce(store, "wallet", org_id, project_id)
+    return existing
 
 
 # ---------------------------------------------------------------- Leave / Time off
@@ -280,9 +351,43 @@ def get_leave_policies(store, org_id: str) -> dict[str, dict]:
     return out
 
 
+def upsert_leave_policy(
+    store,
+    org_id: str,
+    leave_type: str,
+    *,
+    annual_days: float,
+    max_consecutive_days: int,
+    min_notice_days: int = 0,
+) -> dict[str, dict]:
+    if is_postgres(store):
+        store.run(
+            """INSERT INTO leave_policies (org_id, leave_type, annual_days, max_consecutive_days, min_notice_days, updated_at)
+               VALUES (CAST(:o AS uuid), :lt, :ad, :mc, :mn, now())
+               ON CONFLICT (org_id, leave_type) DO UPDATE
+               SET annual_days = EXCLUDED.annual_days,
+                   max_consecutive_days = EXCLUDED.max_consecutive_days,
+                   min_notice_days = EXCLUDED.min_notice_days,
+                   updated_at = now()""",
+            o=org_id, lt=leave_type, ad=round(float(annual_days), 1), mc=int(max_consecutive_days), mn=int(min_notice_days),
+        )
+    else:
+        with _lock:
+            _mem(store)["leave_policies"][(org_id, leave_type)] = {
+                "org_id": org_id,
+                "leave_type": leave_type,
+                "annual_days": round(float(annual_days), 1),
+                "max_consecutive_days": int(max_consecutive_days),
+                "min_notice_days": int(min_notice_days),
+                "updated_at": _now(),
+            }
+        _announce(store, "leave", org_id)
+    return get_leave_policies(store, org_id)
+
+
 _LEAVE_PG_COLS = """
     l.id, l.org_id, l.project_id, l.user_id, l.leave_type, l.start_date, l.end_date,
-    l.half_day, l.days, l.reason, l.handover_to, l.status, l.reviewer_id, l.review_note,
+    l.half_day, l.days, l.reason, l.handover_to, l.handover_notes, l.status, l.reviewer_id, l.review_note,
     l.reviewed_at, l.created_at,
     (SELECT u.name FROM users u WHERE u.id = l.user_id) AS user_name,
     (SELECT CAST(u.role AS text) FROM users u WHERE u.id = l.user_id) AS user_role,
@@ -295,7 +400,14 @@ def _shape_leave_mem(store, r: dict) -> dict:
     uname, urole = _user_meta(store, r.get("user_id"))
     hname, _ = _user_meta(store, r.get("handover_to"))
     rname, _ = _user_meta(store, r.get("reviewer_id"))
-    return _clean({**r, "user_name": uname, "user_role": urole, "handover_name": hname, "reviewer_name": rname})
+    return _clean({
+        **r,
+        "handover_notes": r.get("handover_notes") or "",
+        "user_name": uname,
+        "user_role": urole,
+        "handover_name": hname,
+        "reviewer_name": rname,
+    })
 
 
 def list_leave_requests(store, org_id: str, project_id: str, *, user_id: str | None = None) -> list[dict]:
@@ -346,6 +458,7 @@ def create_leave_request(
     days: float,
     reason: str = "",
     handover_to: str | None = None,
+    handover_notes: str = "",
     status: str = "pending",
     reviewer_id: str | None = None,
     review_note: str = "",
@@ -358,14 +471,14 @@ def create_leave_request(
         store.run(
             """INSERT INTO leave_requests (
                    id, org_id, project_id, user_id, leave_type, start_date, end_date,
-                   half_day, days, reason, handover_to, status, reviewer_id, review_note, reviewed_at, created_at
+                   half_day, days, reason, handover_to, handover_notes, status, reviewer_id, review_note, reviewed_at, created_at
                ) VALUES (
                    CAST(:id AS uuid), CAST(:o AS uuid), CAST(:p AS uuid), CAST(:u AS uuid),
-                   :lt, :s, :e, :hd, :d, :rsn, CAST(:ho AS uuid), :st, CAST(:rev AS uuid), :note, :rev_at, :at
+                   :lt, :s, :e, :hd, :d, :rsn, CAST(:ho AS uuid), :hnotes, :st, CAST(:rev AS uuid), :note, :rev_at, :at
                ) ON CONFLICT (id) DO NOTHING""",
             id=lid, o=org_id, p=project_id, u=user_id, lt=leave_type, s=start_date, e=end_date,
-            hd=bool(half_day), d=round(float(days), 1), rsn=reason, ho=handover_to, st=status,
-            rev=reviewer_id, note=review_note, rev_at=reviewed_at, at=at,
+            hd=bool(half_day), d=round(float(days), 1), rsn=reason, ho=handover_to, hnotes=handover_notes,
+            st=status, rev=reviewer_id, note=review_note, rev_at=reviewed_at, at=at,
         )
         return get_leave_request(store, lid) or {}
     with _lock:
@@ -373,8 +486,8 @@ def create_leave_request(
             "id": lid, "org_id": org_id, "project_id": project_id, "user_id": user_id,
             "leave_type": leave_type, "start_date": start_date, "end_date": end_date,
             "half_day": bool(half_day), "days": round(float(days), 1), "reason": reason,
-            "handover_to": handover_to, "status": status, "reviewer_id": reviewer_id,
-            "review_note": review_note, "reviewed_at": reviewed_at, "created_at": at,
+            "handover_to": handover_to, "handover_notes": handover_notes, "status": status,
+            "reviewer_id": reviewer_id, "review_note": review_note, "reviewed_at": reviewed_at, "created_at": at,
         }
         _mem(store)["leave_requests"].setdefault(lid, row)
     _announce(store, "leave", org_id, project_id)
@@ -506,11 +619,12 @@ def ensure_channel(
 
 _MSG_PG_COLS = """
     m.id, m.org_id, m.project_id, m.channel_id, m.sender_id, m.body, m.parent_id,
-    m.attachment, m.reactions, m.pinned, m.created_at,
+    m.attachment, m.reactions, m.pinned, m.edited_at, m.poll, m.metadata, m.created_at,
     (SELECT u.name FROM users u WHERE u.id = m.sender_id) AS sender_name,
     (SELECT CAST(u.role AS text) FROM users u WHERE u.id = m.sender_id) AS sender_role,
     (SELECT p.body FROM team_messages p WHERE p.id = m.parent_id) AS parent_body,
-    (SELECT pu.name FROM team_messages p JOIN users pu ON pu.id = p.sender_id WHERE p.id = m.parent_id) AS parent_sender_name
+    (SELECT pu.name FROM team_messages p JOIN users pu ON pu.id = p.sender_id WHERE p.id = m.parent_id) AS parent_sender_name,
+    (SELECT CAST(count(*) AS int) FROM team_messages r WHERE r.parent_id = m.id) AS reply_count
 """
 
 
@@ -518,17 +632,22 @@ def _shape_msg_mem(store, r: dict, msgs_by_id: dict[str, dict]) -> dict:
     sname, srole = _user_meta(store, r.get("sender_id"))
     parent = msgs_by_id.get(r["parent_id"]) if r.get("parent_id") else None
     pname = _user_meta(store, parent.get("sender_id"))[0] if parent else None
+    rcount = sum(1 for other in msgs_by_id.values() if other.get("parent_id") == r["id"])
     return _clean({
         **r,
         "reactions": {k: list(v) for k, v in (r.get("reactions") or {}).items() if v},
+        "poll": _as_json_obj(r.get("poll"), None),
+        "metadata": _as_json_obj(r.get("metadata"), {}) or {},
+        "edited_at": r.get("edited_at"),
         "sender_name": sname,
         "sender_role": srole,
         "parent_body": parent.get("body") if parent else None,
         "parent_sender_name": pname,
+        "reply_count": rcount,
     })
 
 
-def list_messages(store, channel_id: str, *, limit: int = 120) -> list[dict]:
+def list_messages(store, channel_id: str, *, limit: int = 160) -> list[dict]:
     if is_postgres(store):
         if not _is_uuid(channel_id):
             return []
@@ -542,7 +661,16 @@ def list_messages(store, channel_id: str, *, limit: int = 120) -> list[dict]:
                 ) recent ORDER BY recent.created_at ASC, recent.id ASC""",
             c=channel_id, lim=int(limit),
         )
-        return [_clean({**r, "reactions": dict(r.get("reactions") or {})}) for r in rows]
+        return [
+            _clean({
+                **r,
+                "reactions": dict(r.get("reactions") or {}),
+                "poll": _as_json_obj(r.get("poll"), None),
+                "metadata": _as_json_obj(r.get("metadata"), {}) or {},
+                "reply_count": int(r.get("reply_count") or 0),
+            })
+            for r in rows
+        ]
     with _lock:
         all_msgs = _mem(store)["team_messages"]
         rows = [dict(r) for r in all_msgs.values() if r["channel_id"] == channel_id]
@@ -556,7 +684,15 @@ def get_message(store, message_id: str) -> dict | None:
         if not _is_uuid(message_id):
             return None
         r = store.one(f"SELECT {_MSG_PG_COLS} FROM team_messages m WHERE m.id = CAST(:i AS uuid)", i=message_id)
-        return _clean({**r, "reactions": dict(r.get("reactions") or {})}) if r else None
+        if not r:
+            return None
+        return _clean({
+            **r,
+            "reactions": dict(r.get("reactions") or {}),
+            "poll": _as_json_obj(r.get("poll"), None),
+            "metadata": _as_json_obj(r.get("metadata"), {}) or {},
+            "reply_count": int(r.get("reply_count") or 0),
+        })
     with _lock:
         all_msgs = _mem(store)["team_messages"]
         r = all_msgs.get(message_id)
@@ -576,33 +712,131 @@ def create_message(
     attachment: dict | None = None,
     reactions: dict[str, list[str]] | None = None,
     pinned: bool = False,
+    poll: dict | None = None,
+    metadata: dict | None = None,
     created_at: datetime | None = None,
 ) -> dict:
     mid = message_id or str(uuid.uuid4())
     at = created_at or _now()
     rx = {k: list(v) for k, v in (reactions or {}).items() if v}
+    meta = dict(metadata or {})
     if is_postgres(store):
         store.run(
             """INSERT INTO team_messages (
-                   id, org_id, project_id, channel_id, sender_id, body, parent_id, attachment, reactions, pinned, created_at
+                   id, org_id, project_id, channel_id, sender_id, body, parent_id, attachment, reactions, pinned, poll, metadata, created_at
                ) VALUES (
                    CAST(:id AS uuid), CAST(:o AS uuid), CAST(:p AS uuid), CAST(:c AS uuid), CAST(:s AS uuid),
-                   :body, CAST(:par AS uuid), CAST(:att AS jsonb), CAST(:rx AS jsonb), :pin, :at
+                   :body, CAST(:par AS uuid), CAST(:att AS jsonb), CAST(:rx AS jsonb), :pin,
+                   CAST(:poll AS jsonb), CAST(:meta AS jsonb), :at
                ) ON CONFLICT (id) DO NOTHING""",
             id=mid, o=org_id, p=project_id, c=channel_id, s=sender_id, body=body,
             par=parent_id, att=json.dumps(attachment) if attachment is not None else None,
-            rx=json.dumps(rx), pin=bool(pinned), at=at,
+            rx=json.dumps(rx), pin=bool(pinned),
+            poll=json.dumps(poll) if poll is not None else None,
+            meta=json.dumps(meta), at=at,
         )
         return get_message(store, mid) or {}
     with _lock:
         row = {
             "id": mid, "org_id": org_id, "project_id": project_id, "channel_id": channel_id,
             "sender_id": sender_id, "body": body, "parent_id": parent_id,
-            "attachment": attachment, "reactions": rx, "pinned": bool(pinned), "created_at": at,
+            "attachment": attachment, "reactions": rx, "pinned": bool(pinned),
+            "edited_at": None, "poll": poll, "metadata": meta, "created_at": at,
         }
         _mem(store)["team_messages"].setdefault(mid, row)
     _announce(store, "teamchat", org_id, project_id)
     return get_message(store, mid) or {}
+
+
+def edit_message(store, message_id: str, *, body: str) -> dict | None:
+    if is_postgres(store):
+        if not _is_uuid(message_id):
+            return None
+        store.run(
+            "UPDATE team_messages SET body = :b, edited_at = now() WHERE id = CAST(:i AS uuid)",
+            b=body, i=message_id,
+        )
+        return get_message(store, message_id)
+    with _lock:
+        r = _mem(store)["team_messages"].get(message_id)
+        if not r:
+            return None
+        r["body"] = body
+        r["edited_at"] = _now()
+        org_id, project_id = r["org_id"], r["project_id"]
+    _announce(store, "teamchat", org_id, project_id)
+    return get_message(store, message_id)
+
+
+def delete_message(store, message_id: str) -> dict | None:
+    existing = get_message(store, message_id)
+    if not existing:
+        return None
+    if is_postgres(store):
+        if not _is_uuid(message_id):
+            return None
+        store.run("DELETE FROM team_messages WHERE id = CAST(:i AS uuid)", i=message_id)
+        return existing
+    with _lock:
+        r = _mem(store)["team_messages"].pop(message_id, None)
+        if not r:
+            return None
+        # Clear any bookmarks referencing this message
+        bms = _mem(store)["team_message_bookmarks"]
+        for k in [k for k in bms if k[0] == message_id]:
+            del bms[k]
+        org_id, project_id = r["org_id"], r["project_id"]
+    _announce(store, "teamchat", org_id, project_id)
+    return existing
+
+
+def vote_poll(store, message_id: str, option_id: str, user_id: str) -> dict | None:
+    uid = str(user_id)
+
+    def _apply_vote(poll: dict | None) -> dict | None:
+        if not isinstance(poll, dict):
+            return None
+        opts = [dict(o) for o in (poll.get("options") or [])]
+        if not any(str(o.get("id")) == option_id for o in opts):
+            return None
+        multiple = bool(poll.get("multiple", False))
+        for o in opts:
+            votes = [str(v) for v in (o.get("votes") or [])]
+            if str(o.get("id")) == option_id:
+                if uid in votes:
+                    votes = [v for v in votes if v != uid]
+                else:
+                    votes = [*votes, uid]
+            elif not multiple and uid in votes:
+                votes = [v for v in votes if v != uid]
+            o["votes"] = votes
+        return {**poll, "options": opts}
+
+    if is_postgres(store):
+        if not _is_uuid(message_id):
+            return None
+        cur = store.one("SELECT poll FROM team_messages WHERE id = CAST(:i AS uuid)", i=message_id)
+        if not cur:
+            return None
+        updated_poll = _apply_vote(_as_json_obj(cur.get("poll"), None))
+        if updated_poll is None:
+            return None
+        store.run(
+            "UPDATE team_messages SET poll = CAST(:p AS jsonb) WHERE id = CAST(:i AS uuid)",
+            p=json.dumps(updated_poll), i=message_id,
+        )
+        return get_message(store, message_id)
+    with _lock:
+        r = _mem(store)["team_messages"].get(message_id)
+        if not r:
+            return None
+        updated_poll = _apply_vote(_as_json_obj(r.get("poll"), None))
+        if updated_poll is None:
+            return None
+        r["poll"] = updated_poll
+        org_id, project_id = r["org_id"], r["project_id"]
+    _announce(store, "teamchat", org_id, project_id)
+    return get_message(store, message_id)
 
 
 def toggle_reaction(store, message_id: str, emoji: str, user_id: str) -> dict | None:
@@ -662,6 +896,163 @@ def set_pinned(store, message_id: str, pinned: bool) -> dict | None:
         org_id, project_id = r["org_id"], r["project_id"]
     _announce(store, "teamchat", org_id, project_id)
     return get_message(store, message_id)
+
+
+def toggle_bookmark(store, org_id: str, project_id: str, message_id: str, user_id: str) -> bool:
+    if is_postgres(store):
+        if not (_is_uuid(message_id) and _is_uuid(user_id)):
+            return False
+        cur = store.one(
+            "SELECT 1 AS ok FROM team_message_bookmarks WHERE message_id = CAST(:m AS uuid) AND user_id = CAST(:u AS uuid)",
+            m=message_id, u=user_id,
+        )
+        if cur:
+            store.run(
+                "DELETE FROM team_message_bookmarks WHERE message_id = CAST(:m AS uuid) AND user_id = CAST(:u AS uuid)",
+                m=message_id, u=user_id,
+            )
+            return False
+        store.run(
+            """INSERT INTO team_message_bookmarks (org_id, project_id, message_id, user_id)
+               VALUES (CAST(:o AS uuid), CAST(:p AS uuid), CAST(:m AS uuid), CAST(:u AS uuid))
+               ON CONFLICT (message_id, user_id) DO NOTHING""",
+            o=org_id, p=project_id, m=message_id, u=user_id,
+        )
+        return True
+    with _lock:
+        bms = _mem(store)["team_message_bookmarks"]
+        key = (message_id, user_id)
+        if key in bms:
+            del bms[key]
+            return False
+        bms[key] = {
+            "org_id": org_id, "project_id": project_id, "message_id": message_id,
+            "user_id": user_id, "created_at": _now(),
+        }
+        return True
+
+
+def list_bookmarked_ids(store, org_id: str, project_id: str, user_id: str) -> list[str]:
+    if is_postgres(store):
+        if not (_is_uuid(project_id) and _is_uuid(user_id)):
+            return []
+        rows = store.rows(
+            "SELECT message_id FROM team_message_bookmarks WHERE project_id = CAST(:p AS uuid) AND user_id = CAST(:u AS uuid)",
+            p=project_id, u=user_id,
+        )
+        return [str(r["message_id"]) for r in rows]
+    with _lock:
+        return [
+            str(r["message_id"])
+            for r in _mem(store)["team_message_bookmarks"].values()
+            if r["org_id"] == org_id and r["project_id"] == project_id and r["user_id"] == user_id
+        ]
+
+
+def list_huddles(store, org_id: str, project_id: str) -> dict[str, dict]:
+    if is_postgres(store):
+        if not _is_uuid(project_id):
+            return {}
+        rows = store.rows(
+            """SELECT channel_id, org_id, project_id, title, started_by, participants, active, updated_at
+               FROM team_huddles WHERE project_id = CAST(:p AS uuid) AND active = true""",
+            p=project_id,
+        )
+        out: dict[str, dict] = {}
+        for r in rows:
+            parts = _as_json_obj(r.get("participants"), []) or []
+            if parts:
+                out[str(r["channel_id"])] = _clean({**r, "participants": parts})
+        return out
+    with _lock:
+        out = {}
+        for cid, r in _mem(store)["team_huddles"].items():
+            if r["org_id"] == org_id and r["project_id"] == project_id and r.get("active") and r.get("participants"):
+                out[cid] = _clean({**r, "participants": list(r.get("participants") or [])})
+        return out
+
+
+def get_huddle(store, channel_id: str) -> dict | None:
+    if is_postgres(store):
+        if not _is_uuid(channel_id):
+            return None
+        r = store.one(
+            """SELECT channel_id, org_id, project_id, title, started_by, participants, active, updated_at
+               FROM team_huddles WHERE channel_id = CAST(:c AS uuid)""",
+            c=channel_id,
+        )
+        if not r:
+            return None
+        return _clean({**r, "participants": _as_json_obj(r.get("participants"), []) or []})
+    with _lock:
+        r = _mem(store)["team_huddles"].get(channel_id)
+        return _clean({**r, "participants": list(r.get("participants") or [])}) if r else None
+
+
+def update_huddle_member(
+    store,
+    *,
+    org_id: str,
+    project_id: str,
+    channel_id: str,
+    user_id: str,
+    user_name: str,
+    user_role: str,
+    action: str,
+    title: str = "",
+) -> dict:
+    now = _now()
+    cur = get_huddle(store, channel_id)
+    parts: list[dict] = [dict(p) for p in ((cur or {}).get("participants") or [])]
+    hud_title = (title.strip() if title else "") or (cur.get("title") if cur else "") or "Squad Huddle"
+    started_by = (cur.get("started_by") if cur and cur.get("active") else None) or user_id
+
+    existing = next((p for p in parts if str(p.get("user_id")) == user_id), None)
+    if action == "join":
+        if not existing:
+            parts.append({
+                "user_id": user_id,
+                "name": user_name,
+                "role": user_role,
+                "muted": False,
+                "hand_raised": False,
+                "joined_at": now.isoformat(),
+            })
+    elif action == "leave":
+        parts = [p for p in parts if str(p.get("user_id")) != user_id]
+    elif action == "toggle_mute" and existing:
+        existing["muted"] = not bool(existing.get("muted"))
+    elif action == "toggle_hand" and existing:
+        existing["hand_raised"] = not bool(existing.get("hand_raised"))
+
+    active = len(parts) > 0
+    if not active:
+        started_by = None
+
+    if is_postgres(store):
+        store.run(
+            """INSERT INTO team_huddles (channel_id, org_id, project_id, title, started_by, participants, active, updated_at)
+               VALUES (CAST(:c AS uuid), CAST(:o AS uuid), CAST(:p AS uuid), :title, CAST(:sb AS uuid), CAST(:parts AS jsonb), :act, :at)
+               ON CONFLICT (channel_id) DO UPDATE
+               SET title = EXCLUDED.title,
+                   started_by = EXCLUDED.started_by,
+                   participants = EXCLUDED.participants,
+                   active = EXCLUDED.active,
+                   updated_at = EXCLUDED.updated_at""",
+            c=channel_id, o=org_id, p=project_id, title=hud_title[:140], sb=started_by,
+            parts=json.dumps(parts), act=active, at=now,
+        )
+        return get_huddle(store, channel_id) or {"channel_id": channel_id, "active": False, "participants": [], "title": hud_title}
+
+    with _lock:
+        row = {
+            "channel_id": channel_id, "org_id": org_id, "project_id": project_id,
+            "title": hud_title[:140], "started_by": started_by, "participants": parts,
+            "active": active, "updated_at": now,
+        }
+        _mem(store)["team_huddles"][channel_id] = row
+    _announce(store, "teamchat", org_id, project_id)
+    return _clean({**row, "participants": list(parts)})
 
 
 def mark_channel_read(store, org_id: str, project_id: str, channel_id: str, user_id: str, at: datetime | None = None) -> None:
@@ -750,30 +1141,14 @@ def memory_export(store, org_id: str) -> dict[str, list[dict]]:
         mem = _mem(store)
         return {
             name: [_clean(dict(r)) for r in mem[name].values() if r.get("org_id") == org_id]
-            for name in (
-                "reimbursement_policies",
-                "reimbursement_claims",
-                "leave_policies",
-                "leave_requests",
-                "team_channels",
-                "team_messages",
-                "team_channel_reads",
-            )
+            for name in _MEM_TABLES
         }
 
 
 def memory_delete_org(store, org_id: str) -> None:
     with _lock:
         mem = _mem(store)
-        for name in (
-            "reimbursement_policies",
-            "reimbursement_claims",
-            "leave_policies",
-            "leave_requests",
-            "team_channels",
-            "team_messages",
-            "team_channel_reads",
-        ):
+        for name in _MEM_TABLES:
             table = mem[name]
             for k in [k for k, r in table.items() if r.get("org_id") == org_id]:
                 del table[k]

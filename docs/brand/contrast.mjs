@@ -25,8 +25,9 @@ function block(selector) {
 
 const light = block(":root");
 const dark = { ...light, ...block(':root[data-theme="dark"]') };
-const rail = block(":is(.rail, .topbar)");
-const panel = block("html :is(.ww-panel, .sc-dialog, .dp-dialog, .pal, .fb-card, .demo-clock-pop, .notif-panel,\n          .lc-enrol, .lc-create, .lc-estimate, .np-card, .set-invite, .set-inset, .splash .card, .consent, .en-side)");
+const lightRail = block(":is(.rail, .topbar)");
+const darkRail = block(':root[data-theme="dark"] :is(.rail, .topbar)');
+const panel = block("html :is(.ww-panel, .sc-dialog, .dp-dialog, .pal, .fb-card, .demo-clock-pop, .notif-panel, .ag-why-pop, .lc-how-pop,\n          .lc-enrol, .lc-create, .lc-estimate, .np-card, .set-invite, .set-inset, .splash .card, .consent, .en-side)");
 
 function parse(v) {
   v = v.trim();
@@ -122,12 +123,12 @@ function check(theme, tokens, pairs, page) {
     console.log(`${ok ? "PASS" : "FAIL"} ${r.toFixed(2).padStart(5)}:1  ${theme.padEnd(12)} ${fg} on ${bg}`.padEnd(78) + ` (min ${min}) ${what}`);
   }
 }
-for (const [theme, tokens] of [["light", light], ["dark", dark]]) {
+for (const [theme, tokens, railTokens] of [["light", light, lightRail], ["dark", dark, darkRail]]) {
   check(theme, tokens, PAIRS, "--steel");
   const scoped = { ...tokens };
   for (const [k, v] of Object.entries(panel)) scoped[k] = v;
   check(`${theme} panel`, scoped, PANEL_PAIRS, "--panel");
-  check(`${theme} rail`, { ...tokens, ...rail }, RAIL_PAIRS, "--rail");
+  check(`${theme} rail`, { ...tokens, ...railTokens }, RAIL_PAIRS, "--rail");
 }
 console.log(failed ? `\n${failed} pair(s) below the minimum.` : "\nEvery pair meets WCAG AA.");
 process.exit(failed ? 1 : 0);

@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 
 // xfwd: the API sees the caller's address in X-Forwarded-For (appended, so it is the entry uvicorn takes), and per-address
 // rate limits apply per caller rather than to everyone at once as 127.0.0.1 (backend/app/ratelimit.py).
-const target = { target: "http://localhost:8080", xfwd: true };
+const target = { target: "http://127.0.0.1:8080", xfwd: true };
 const proxy = { "/api": target, "/webhooks": target };
 
 export default defineConfig({

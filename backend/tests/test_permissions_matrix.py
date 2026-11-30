@@ -165,8 +165,13 @@ BODIES = {  # valid bodies, chosen so an allowed call changes nothing that a lat
         "project_id": PID, "leave_type": "personal", "start_date": "2030-05-06", "end_date": "2030-05-06", "reason": "Matrix check",
     },
     ("POST", "/api/leave/requests/{leave_id}/decide"): {"status": "approved", "note": "Matrix check"},
+    ("PATCH", "/api/leave/policies"): {"policies": {"annual": {"annual_days": 20.0, "max_consecutive_days": 10, "min_notice_days": 2}}},
+    ("POST", "/api/team-chat/channels"): {"project_id": PID, "name": "matrix-room", "topic": "Matrix check", "kind": "project"},
     ("POST", "/api/team-chat/dm"): {"project_id": PID, "peer_id": "u-sara"},
     ("POST", "/api/team-chat/channels/{channel_id}/messages"): {"body": "Matrix squad ping"},
+    ("POST", "/api/team-chat/channels/{channel_id}/huddle"): {"action": "join", "title": "Matrix huddle"},
+    ("PATCH", "/api/team-chat/messages/{chat_message_id}"): {"body": "Matrix edit"},
+    ("POST", "/api/team-chat/messages/{chat_message_id}/vote"): {"option_id": "opt-1"},
     ("POST", "/api/team-chat/messages/{chat_message_id}/react"): {"emoji": "👍"},
     ("POST", "/api/team-chat/messages/{chat_message_id}/pin"): {"pinned": True},
 }
@@ -182,8 +187,10 @@ QUERIES = {"/api/github/install-url": {"project_id": PID}, "/api/github/reposito
            "/api/board/hires": {"project_id": PID}, "/api/recording-removal-requests": {"project_id": PID}}
 QUERIES["/api/voice/sessions"] = {"project_id": PID}
 QUERIES["/api/reimbursements/summary"] = {"project_id": PID}
+QUERIES["/api/reimbursements/export.csv"] = {"project_id": PID}
 QUERIES["/api/leave/summary"] = {"project_id": PID}
 QUERIES["/api/team-chat/channels"] = {"project_id": PID}
+QUERIES["/api/team-chat/context"] = {"project_id": PID}
 
 
 def _fill(value, ids):

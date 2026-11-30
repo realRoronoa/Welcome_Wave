@@ -88,7 +88,7 @@ GROUPS = (
     Group("auth", frozenset({"POST"}), re.compile(r"^/api/(demo/login|signup|invitations/accept|demo/invitations/accept)/?$"), False),
     Group("chat", frozenset({"POST"}), re.compile(r"^/api/(chat|ask(/[^/]+)?|tasks/[^/]+/presubmit-review)/?$"), True),  # each calls the model
     # each runs an agent (the Scout, the Coach, the Planner, the Keeper, or every agent's tick) inside the request
-    Group("agents", frozenset({"POST"}), re.compile(r"^/api/(onboardings/[^/]+/summaries|handovers|agents/tick)/?$"), True),
+    Group("agents", frozenset({"POST"}), re.compile(r"^/api/(onboardings/[^/]+/summaries|handovers|agents/tick|reimbursements/parse-receipt|reimbursements/[^/]+/analyze|team-chat/channels/[^/]+/summarize)/?$"), True),
     Group("agents", frozenset({"GET"}), re.compile(r"^/api/onboardings/[^/]+/(first-task/shortlist|completion)/?$"), True),
     Group("preboarding", None, re.compile(r"^/api/preboarding(/|$)"), False),
     Group("webhooks", None, re.compile(r"^/webhooks/"), False),
