@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: orphan-debug-pod
+  namespace: default
+  labels: {}
+spec:
+  containers:
+    - name: debug
+      image: ghcr.io/vijayabaskarr-06/debug-shell:latest
+      resources:
+        limits:
+          cpu: "100m"
+          memory: "128Mi"

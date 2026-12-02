@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import httpx
 from fastapi.testclient import TestClient
@@ -10,15 +9,15 @@ from langgraph.checkpoint.memory import MemorySaver
 from pydantic import BaseModel
 
 from app import showcase
+from app.adapters.github_url import GitHubByUrl, RepoRouter
 from app.adapters.lifecycle_memory import MemoryLifecycleStore
-from app.adapters.memory import InlineBus, LocalBlobStorage, LocalRepoSource, MemoryIndex, MemoryStore
+from app.adapters.memory import InlineBus, LocalBlobStorage, MemoryIndex, MemoryStore
 from app.agents.core.deps import Deps
 from app.agents.core.llm import FINAL, ClaudeLLM, FakeLLM, FunctionDecl, HybridLLM, LLMError, MediaRef, OfflineLLM
 from app.agents.supervisor.graph import build_supervisor
 from app.config import Settings, get_settings
 from app.container import Container
 from app.main import create_app
-from app.seed import DEMO_ISSUES, DEMO_PR_FILES
 from app.services.embeddings import HashEmbedder
 from app.services.redaction import RegexRedactor
 
@@ -141,7 +140,6 @@ def test_showcase_demo_login_and_voice_readiness_outside_demo_mode(monkeypatch, 
         assert settings.ai_ready is True
         assert settings.voice_ready is True
 
-        repo_root = Path(__file__).resolve().parents[1] / "sample_repo"
         store = MemoryStore()
         lc = MemoryLifecycleStore(store)
         bus = InlineBus()
@@ -150,7 +148,7 @@ def test_showcase_demo_login_and_voice_readiness_outside_demo_mode(monkeypatch, 
             llm=OfflineLLM(),
             index=MemoryIndex(HashEmbedder(settings.embedding_dim)),
             store=store,
-            repos=LocalRepoSource(str(repo_root), issues=DEMO_ISSUES, default_pr=DEMO_PR_FILES),
+            repos=RepoRouter(GitHubByUrl(), local=showcase.local_repo_source(settings)),
             blobs=LocalBlobStorage(str(tmp_path / "blobs")),
             redactor=RegexRedactor(),
             bus=bus,
@@ -192,7 +190,44 @@ def test_showcase_demo_login_and_voice_readiness_outside_demo_mode(monkeypatch, 
             assert pid == showcase.SHOWCASE_PROJECT_ID
 
             files = client.get(f"/api/code/files?project_id={pid}", headers=headers).json()
-            assert any(f["path"] == "engine/validate.py" for f in files)
+            paths = {f["path"] for f in files}
+            assert {"engine/validate.py", "engine/metrics.py", "engine/cli.py", "webhooks/server.py", "docs/RUNBOOK.md",
+                    "examples/pod-privileged-init.yaml"} <= paths
+
+            cli_file = client.get(f"/api/code/file?project_id={pid}&path=engine/cli.py", headers=headers).json()
+            assert any("def evaluate_manifest" in ln for ln in cli_file["lines"])
+
+            meetings = client.get(f"/api/meetings?project_id={pid}", headers=headers).json()
+            titles = {m["title"] for m in meetings}
+            assert "KT #1: How validation works" in titles
+            assert "KT #2: Admission webhook hardening, metrics & playground" in titles
+
+            vijay_tasks = client.get(f"/api/tasks?project_id={pid}", headers=headers).json()
+            issue4 = next((t for t in vijay_tasks if t.get("github_issue_number") == 4), None)
+            assert issue4 is not None and "Issue #4" in issue4["title"]
+
+            prog = client.get(f"/api/onboardings/{showcase.uid_of('ob-vijay')}/program", headers=headers).json()
+            assert prog["first_task"]["issue"] == 4
+            assert "tests/test_validate.py" in prog["first_task"]["tests"]
+
+            priya_tok = client.post("/api/showcase/login", json={"email": "priya@demo.dev", "password": "welcome-wave"}).json()["token"]
+            priya_hdr = {"Authorization": f"Bearer {priya_tok}"}
+            proj_detail = client.get(f"/api/projects/{pid}", headers=priya_hdr).json()
+            assert proj_detail["repositories"][0]["full_name"] == showcase.SHOWCASE_REPO
+
+            all_tasks = client.get(f"/api/tasks?project_id={pid}", headers=priya_hdr).json()
+            pr_urls = {t["pr_url"] for t in all_tasks if t.get("pr_url")}
+            assert f"{showcase.SHOWCASE_REPO_URL}/pull/1" in pr_urls
+            assert f"{showcase.SHOWCASE_REPO_URL}/pull/2" in pr_urls
+            assert not any("demo/mini-policy-engine" in u for u in pr_urls)
+
+            # Simulated Demo PR works in MODE=self_hosted and triggers the Review agent
+            pr_res = client.post("/api/showcase/pull-request", json={"task_id": issue4["id"]}, headers=headers)
+            assert pr_res.status_code == 200, pr_res.text
+            pr_body = pr_res.json()
+            assert pr_body["events"] == 1
+            assert pr_body["task"]["pr_url"].startswith(f"{showcase.SHOWCASE_REPO_URL}/pull/")
+            assert pr_body["review_id"] is not None
 
             vcfg = client.get(f"/api/voice/config?project_id={pid}", headers=headers).json()
             assert vcfg == {"available": True, "reason": None}

@@ -1,0 +1,31 @@
+{
+  "apiVersion": "admission.k8s.io/v1",
+  "kind": "AdmissionReview",
+  "request": {
+    "uid": "705ab4f5-6393-11e8-b7cc-42010a800002",
+    "namespace": "payments",
+    "operation": "CREATE",
+    "object": {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "name": "checkout-api",
+        "namespace": "payments",
+        "labels": {
+          "team": "policy-engine"
+        }
+      },
+      "spec": {
+        "containers": [
+          {
+            "name": "api",
+            "image": "ghcr.io/vijayabaskarr-06/checkout-api:1.2.0",
+            "securityContext": {
+              "privileged": false
+            }
+          }
+        ]
+      }
+    }
+  }
+}

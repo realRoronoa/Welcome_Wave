@@ -302,7 +302,10 @@ class RepoWatcher:
         _set_org(None)
         published = 0
         for repo in self.container.store.watched_repositories():
-            if str(repo.get("full_name") or "").lower() == "demo/mini-policy-engine":
+            if (
+                str(repo.get("full_name") or "").lower() == "demo/mini-policy-engine"
+                or str(repo.get("org_id") or "") == "00000000-0000-4000-8000-000000000001"
+            ):
                 continue
             rid = str(repo["id"])
             _set_org(str(repo["org_id"]))

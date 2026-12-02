@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 
 from app import legal
 from app.adapters import recording_store
+from app.adapters.github import events_from_webhook
 from app.adapters.memory import LocalRepoSource, signing_key
 from app.agents.core.llm import OfflineLLM
 from app.agents.core.schemas import (
@@ -36,6 +37,7 @@ from app.agents.core.schemas import (
     MeetingResult,
     ProposedTask,
     QAResult,
+    ScreenMoment,
     Term,
     Utterance,
 )
@@ -66,14 +68,11 @@ from app.seed import (
     BOARD,
     BOARD_MOVES,
     CURRENT,
-    DEMO_ISSUES,
-    DEMO_PR_FILES,
     DEMO_PREBOARDING_TOKEN,
     HISTORY,
     MOMENTS,
     PREVIOUS,
     SURVEY_SCORES,
-    TRANSCRIPT,
     VIJAY_DAY,
 )
 from app.services import kt_review
@@ -97,6 +96,87 @@ def uid_of(key: str) -> str:
 SHOWCASE_PROJECT_ID = uid_of("proj-demo")
 REPO_ID = uid_of("repo-demo")
 MTG_ID = uid_of("mtg-1")
+MTG_ID_2 = uid_of("mtg-2")
+
+SHOWCASE_REPO = "VijayabaskarR-06/mini-policy-engine"
+SHOWCASE_REPO_URL = f"https://github.com/{SHOWCASE_REPO}"
+SHOWCASE_HEAD_SHA = "95711b7c63bd032aef42c04566ebe02726f2fcc9"
+SHOWCASE_DESC = "Kubernetes validating & mutating admission policy engine (github.com/VijayabaskarR-06/mini-policy-engine)"
+
+SHOWCASE_ISSUES = [
+    {"number": 4, "title": "Validate privileged init containers", "labels": ["good first issue", "engine"]},
+    {"number": 5, "title": "Return a clear error when a policy has no name", "labels": ["good first issue", "engine"]},
+    {"number": 6, "title": "Write a runbook for webhook timeouts", "labels": ["webhooks", "documentation"]},
+    {"number": 7, "title": "Update module docstring in engine/policy.py for v2 schema loader", "labels": ["documentation", "engine"]},
+]
+
+SHOWCASE_PR_FILES = [
+    {
+        "filename": "engine/validate.py",
+        "status": "modified",
+        "additions": 5,
+        "deletions": 1,
+        "patch": (
+            "@@ -57,9 +57,13 @@ def check_privileged(resource: dict, rule: Rule) -> list[str]:\n"
+            " def check_privileged(resource: dict, rule: Rule) -> list[str]:\n"
+            '     """Reject privileged containers in spec.containers."""\n'
+            "     if not rule.deny_privileged:\n"
+            "         return []\n"
+            '-    containers = (resource.get("spec") or {}).get("containers") or []\n'
+            '+    spec = resource.get("spec") or {}\n'
+            '+    containers = (spec.get("containers") or []) + (spec.get("initContainers") or [])\n'
+            "+    for c in containers:\n"
+            '+        if c.get("securityContext") is None:\n'
+            '+            raise ValueError("missing securityContext")\n'
+            "     return [\n"
+        ),
+    }
+]
+
+SHOWCASE_TRANSCRIPT_1 = [
+    (4, 18, "Ravi", "Welcome! Today we walk through how a resource gets validated against a policy."),
+    (20, 52, "Ravi", "Everything starts in validate_resource. It loops over every rule that matches the resource kind."),
+    (55, 95, "Ravi", "check_labels compares the required labels with what the resource has. Each missing label becomes a violation string."),
+    (98, 140, "Ravi", "Important decision: we never raise inside validation. We return a list of violations so the webhook can report all of them at once."),
+    (142, 180, "Vijay", "Where do the default labels come from?"),
+    (182, 230, "Ravi", "From apply_defaults in mutate.py. It runs before validation and adds managed-by."),
+    (232, 260, "Ravi", "Vijay, please read engine/policy.py before Friday, and look at issue #4 on GitHub — validating privileged init containers is a great first PR."),
+]
+
+SHOWCASE_TRANSCRIPT_2 = [
+    (4, 16, "Meera", "Welcome to KT #2! Today we cover the Kubernetes admission webhook, Tom's Prometheus metrics from PR #1, Sara's 1 MiB body limit from PR #2, and our new CLI & Playground from PR #3."),
+    (18, 86, "Meera", "Every AdmissionReview request lands in handle_admission in webhooks/server.py. It deep-copies the manifest, runs apply_defaults first, then calls validate_resource and encodes an RFC 6902 JSONPatch when /mutate is invoked."),
+    (92, 168, "Sara", "In PR #2 I added read_bounded_body with MAX_REQUEST_BYTES set to 1 MiB. We reject oversized requests with HTTP 413 before allocating JSON, which protects the webhook pod from OOMs and keeps p99 latency under 120ms."),
+    (175, 236, "Tom", "In PR #1 I added AdmissionMetrics in engine/metrics.py so validate_resource increments mini_policy_evaluated_total and mini_policy_rejected_resources_total, scraped on GET /metrics with zero external dependencies."),
+    (242, 290, "Ravi", "And PR #3 shipped evaluate_manifest in engine/cli.py plus the Admission Playground on GET / so engineers can test policies/production.yaml locally against examples/pod-privileged-init.yaml."),
+    (292, 315, "Meera", "Next up: Sara is adding timeout triage to docs/RUNBOOK.md for Issue #6, and Vijay is picking up Issue #4 for initContainer checks."),
+]
+
+SHOWCASE_MOMENTS_2 = [
+    ScreenMoment(at_s=18, description="Webhook admission handler in webhooks/server.py", visible_paths=["webhooks/server.py"], visible_symbols=["handle_admission"]),
+    ScreenMoment(at_s=92, description="Bounded 1 MiB body guard from PR #2", visible_paths=["webhooks/server.py"], visible_symbols=["read_bounded_body"]),
+    ScreenMoment(at_s=175, description="Thread-safe Prometheus counters in engine/metrics.py from PR #1", visible_paths=["engine/metrics.py"], visible_symbols=["AdmissionMetrics"]),
+    ScreenMoment(at_s=242, description="Local CLI manifest evaluator in engine/cli.py from PR #3", visible_paths=["engine/cli.py"], visible_symbols=["evaluate_manifest"]),
+]
+
+
+class _ShowcaseRepoSource(LocalRepoSource):
+    """Local 1:1 mirror of github.com/VijayabaskarR-06/mini-policy-engine for zero-latency, rate-limit-proof demos."""
+
+    def head_sha(self, full_name, ref, installation_id=None):
+        return SHOWCASE_HEAD_SHA
+
+    def installation_repositories(self, installation_id):
+        return [{"full_name": SHOWCASE_REPO, "default_branch": "main", "private": False}]
+
+
+def local_repo_source(settings=None) -> LocalRepoSource:
+    backend_root = Path(__file__).resolve().parents[1]
+    repo_root = backend_root / "showcase_repo"
+    if not repo_root.exists():
+        fallback = Path(settings.demo_repo_path) if settings is not None else Path("sample_repo")
+        repo_root = fallback if fallback.is_absolute() else backend_root / fallback
+    return _ShowcaseRepoSource(str(repo_root), issues=SHOWCASE_ISSUES, default_pr=SHOWCASE_PR_FILES)
 
 CORE_PEOPLE = (
     ("u-admin", "admin@demo.dev", "Alex (Admin)", "admin", "alex-admin"),
@@ -277,8 +357,6 @@ class PullRequestIn(BaseModel):
 
 @router.post("/pull-request")
 def pull_request(body: PullRequestIn, user: User = _NEW_HIRE, c=_CONTAINER):
-    from app.api.webhooks import _github_event
-
     if user.org_id != SHOWCASE_ORG_ID:
         raise HTTPException(403, "Demo pull requests are only available in the showcase organisation")
     t = c.store.get_task(body.task_id)
@@ -307,9 +385,29 @@ def pull_request(body: PullRequestIn, user: User = _NEW_HIRE, c=_CONTAINER):
             "merged": body.merge,
         },
     }
-    out = _github_event(c, "pull_request", payload)
+    local_repo = local_repo_source(c.settings)
+    prev_repos = c.deps.repos
+    prev_local = getattr(prev_repos, "local", None)
+    if hasattr(prev_repos, "local"):
+        prev_repos.local = local_repo
+    elif not isinstance(prev_repos, LocalRepoSource):
+        c.deps.repos = local_repo
+    events = events_from_webhook("pull_request", payload, ob.project_id, repo.id)
+    handled = 0
+    try:
+        for ev in events:
+            ev["dedupe"] = f"{ev['dedupe']}:{repo.id}"
+            if "pr_number" in ev:
+                ev["pr_url"] = f"https://github.com/{repo.full_name}/pull/{int(ev['pr_number'])}"
+            c.handle(ev)
+            handled += 1
+    finally:
+        if hasattr(prev_repos, "local"):
+            prev_repos.local = prev_local or local_repo
+        else:
+            c.deps.repos = prev_repos
     after = c.store.get_task(t.id)
-    return {"events": out.get("events", 0), "task": after, "review_id": c.store.latest_reviews([t.id]).get(t.id)}
+    return {"events": handled, "task": after, "review_id": c.store.latest_reviews([t.id]).get(t.id)}
 
 
 # ---------------------------------------------------------------- idempotent Postgres / Memory seeder
@@ -340,9 +438,7 @@ def ensure_seeded(c) -> None:
         _set_tenant(SHOWCASE_ORG_ID)
         try:
             if _already_seeded(c):
-                from app.workplace_seed import seed_workplace
-
-                seed_workplace(c.store, c.lifecycle, org_id=SHOWCASE_ORG_ID, project_id=SHOWCASE_PROJECT_ID, id_fn=uid_of)
+                _sync_showcase_live(c)
                 _seeded_containers.add(cid)
                 return
             _seed_showcase(c)
@@ -405,7 +501,7 @@ def _seed_base_rows(c, today: date, now: datetime, tpl_titles: dict[str, str]) -
             conn.execute(text("""INSERT INTO projects (id, org_id, name, description)
                                  VALUES (CAST(:p AS uuid), CAST(:o AS uuid), :n, :d) ON CONFLICT (id) DO NOTHING"""),
                          {"p": SHOWCASE_PROJECT_ID, "o": SHOWCASE_ORG_ID, "n": "Mini Policy Engine",
-                          "d": "Kubernetes admission policy engine (demo)"})
+                          "d": SHOWCASE_DESC})
             for key, email, name, role, gh in active_people:
                 uid = uid_of(key)
                 conn.execute(text("""
@@ -426,9 +522,9 @@ def _seed_base_rows(c, today: date, now: datetime, tpl_titles: dict[str, str]) -
                 """), {"id": uid_of(key), "o": SHOWCASE_ORG_ID, "email": email, "name": name})
             conn.execute(text("""
                 INSERT INTO repositories (id, org_id, project_id, full_name, default_branch, status)
-                VALUES (CAST(:id AS uuid), CAST(:o AS uuid), CAST(:p AS uuid), 'demo/mini-policy-engine', 'main', 'pending')
+                VALUES (CAST(:id AS uuid), CAST(:o AS uuid), CAST(:p AS uuid), :repo, 'main', 'pending')
                 ON CONFLICT (project_id) DO NOTHING
-            """), {"id": REPO_ID, "o": SHOWCASE_ORG_ID, "p": SHOWCASE_PROJECT_ID})
+            """), {"id": REPO_ID, "o": SHOWCASE_ORG_ID, "p": SHOWCASE_PROJECT_ID, "repo": SHOWCASE_REPO})
             conn.execute(text("""
                 INSERT INTO meetings (id, org_id, project_id, title, room, status, duration_s, started_at, created_by, provider)
                 VALUES (CAST(:id AS uuid), CAST(:o AS uuid), CAST(:p AS uuid), :title, 'kt-showcase-1', 'processing', 270,
@@ -436,6 +532,14 @@ def _seed_base_rows(c, today: date, now: datetime, tpl_titles: dict[str, str]) -
                 ON CONFLICT (id) DO NOTHING
             """), {"id": MTG_ID, "o": SHOWCASE_ORG_ID, "p": SHOWCASE_PROJECT_ID, "title": "KT #1: How validation works",
                    "started_at": now - timedelta(days=2), "by": uid_of("u-priya")})
+            conn.execute(text("""
+                INSERT INTO meetings (id, org_id, project_id, title, room, status, duration_s, started_at, created_by, provider)
+                VALUES (CAST(:id AS uuid), CAST(:o AS uuid), CAST(:p AS uuid), :title, 'kt-showcase-2', 'processing', 315,
+                        :started_at, CAST(:by AS uuid), 'manual')
+                ON CONFLICT (id) DO NOTHING
+            """), {"id": MTG_ID_2, "o": SHOWCASE_ORG_ID, "p": SHOWCASE_PROJECT_ID,
+                   "title": "KT #2: Admission webhook hardening, metrics & playground",
+                   "started_at": now - timedelta(days=1), "by": uid_of("u-meera")})
             for oid, nh_id, sdate, rtitle, status in onboardings:
                 conn.execute(text("""
                     INSERT INTO onboardings (id, org_id, project_id, new_hire_id, manager_id, role_title, start_date, status)
@@ -449,7 +553,7 @@ def _seed_base_rows(c, today: date, now: datetime, tpl_titles: dict[str, str]) -
     inner = store.__dict__.get("_store", store)
     inner.orgs[SHOWCASE_ORG_ID] = "Welcome Wave Demo"
     store.add_project(Project(id=SHOWCASE_PROJECT_ID, org_id=SHOWCASE_ORG_ID, name="Mini Policy Engine",
-                              description="Kubernetes admission policy engine (demo)"))
+                              description=SHOWCASE_DESC))
     for key, email, name, role, gh in active_people:
         uid = uid_of(key)
         store.add_user(User(id=uid, org_id=SHOWCASE_ORG_ID, email=email, name=name, role=role, github_login=gh), SHOWCASE_PROJECT_ID)
@@ -458,10 +562,14 @@ def _seed_base_rows(c, today: date, now: datetime, tpl_titles: dict[str, str]) -
         uid = uid_of(key)
         store.add_user(User(id=uid, org_id=SHOWCASE_ORG_ID, email=email, name=name, role="new_hire"))
         inner.left.add(uid)
-    store.add_repo(Repository(id=REPO_ID, project_id=SHOWCASE_PROJECT_ID, full_name="demo/mini-policy-engine"))
+    store.add_repo(Repository(id=REPO_ID, project_id=SHOWCASE_PROJECT_ID, full_name=SHOWCASE_REPO))
     store.add_meeting(Meeting(id=MTG_ID, project_id=SHOWCASE_PROJECT_ID, title="KT #1: How validation works",
                               room="kt-showcase-1", status="processing", duration_s=270, recording_uri=None,
                               started_at=now - timedelta(days=2)))
+    store.add_meeting(Meeting(id=MTG_ID_2, project_id=SHOWCASE_PROJECT_ID,
+                              title="KT #2: Admission webhook hardening, metrics & playground",
+                              room="kt-showcase-2", status="processing", duration_s=315, recording_uri=None,
+                              started_at=now - timedelta(days=1)))
     for oid, nh_id, sdate, rtitle, status in onboardings:
         store.add_onboarding(Onboarding(id=oid, project_id=SHOWCASE_PROJECT_ID, new_hire_id=nh_id, manager_id=uid_of("u-priya"),
                                         start_date=sdate, role_title=rtitle, status=status))
@@ -484,17 +592,14 @@ def _seed_showcase(c) -> None:
     _seed_base_rows(c, today, now, default_titles)
     tpl = {t.key: t for t in T.list_for(lc, SHOWCASE_ORG_ID)} if lc is not None else {}
 
-    repo_root = Path(c.settings.demo_repo_path)
-    if not repo_root.is_absolute():
-        repo_root = Path(__file__).resolve().parents[1] / repo_root
-    local_repo = LocalRepoSource(str(repo_root), issues=DEMO_ISSUES, default_pr=DEMO_PR_FILES)
+    local_repo = local_repo_source(c.settings)
 
     real_llm, real_repos = deps.llm, deps.repos
     real_embedder = getattr(deps.index, "embedder", None)
     deps.llm = OfflineLLM()
-    if hasattr(deps.repos, "local") and deps.repos.local is None:
+    if hasattr(deps.repos, "local"):
         deps.repos.local = local_repo
-    elif not hasattr(deps.repos, "local") and not isinstance(deps.repos, LocalRepoSource):
+    else:
         deps.repos = local_repo
     if real_embedder is not None:
         deps.index.embedder = _SafeEmbedder(real_embedder, c.settings.embedding_dim)
@@ -505,33 +610,8 @@ def _seed_showcase(c) -> None:
             run_event(c.graph, {"type": "repo.connected", "project_id": SHOWCASE_PROJECT_ID, "repository_id": repo.id, "ref": "main"},
                       f"showcase:repo:{SHOWCASE_ORG_ID}")
 
-        m = store.get_meeting(MTG_ID)
-        if m and store.meeting_notes(m.id) is None:
-            utterances = [Utterance(start_s=a, end_s=b, speaker=s, text=t) for a, b, s, t in TRANSCRIPT]
-            links = link_screen_moments(SHOWCASE_PROJECT_ID, m.id, m.title, MOMENTS, utterances, deps.index, meeting_end_s=270)
-            result = MeetingResult(
-                meeting_id=m.id, project_id=SHOWCASE_PROJECT_ID, title=m.title,
-                summary="Ravi explained the validation flow: validate_resource loops over matching rules, check_labels and "
-                        "check_privileged return violation strings, and apply_defaults adds labels before validation runs.",
-                decisions=["Validation returns a list of violations and never raises"],
-                action_items=[ActionItem(text="Vijay to read engine/policy.py before Friday", owner_hint="Vijay", at_s=232),
-                              ActionItem(text="Vijay to look at issue #12 as a first PR", owner_hint="Vijay", at_s=245)],
-                terms=[Term(term="violation", definition="A message describing a rule the resource breaks")],
-                utterances=utterances, screen_moments=MOMENTS, kt_links=links,
-            )
-            store.save_meeting_result(result)
-            store.add_kt_links(SHOWCASE_PROJECT_ID, links)
-            deps.index.upsert(chunk_transcript(SHOWCASE_PROJECT_ID, m.id, m.title, utterances))
-            recording_store.confirm_consent(store, m.id, uid_of("u-ravi"), legal.VERSIONS["recording"])
-            row, _ = recording_store.create_removal_request(
-                store, SHOWCASE_ORG_ID, SHOWCASE_PROJECT_ID, m.id, uid_of("u-meera"),
-                "I name a customer near the end. Can this come out?",
-            )
-            recording_store.close_removal_requests(
-                store, m.id, recording_store.DECLINED, uid_of("u-priya"),
-                "Checked with Meera: that customer is already public. The recording stays.", row["id"],
-            )
-            kt_review.open_review(store, SHOWCASE_PROJECT_ID, m.id, m.title)
+        _seed_kt1(c, refresh=False)
+        _seed_kt2(c, now)
 
         ob_vijay_id = uid_of("ob-vijay")
         if not store.tasks(onboarding_id=ob_vijay_id) and not store.approvals(SHOWCASE_PROJECT_ID, "pending"):
@@ -597,7 +677,7 @@ def _seed_showcase(c) -> None:
                                                      for t, k, d, _, paths, _ in rows], hc.ob.start_date)
                 for row, (_, _, d, st, _, pr) in zip(made, rows):
                     store.update_task(row.id, status=st, **({"pr_number": pr,
-                                                             "pr_url": f"https://github.com/demo/mini-policy-engine/pull/{pr}"} if pr else {}))
+                                                             "pr_url": f"{SHOWCASE_REPO_URL}/pull/{pr}"} if pr else {}))
                     if pr and st == "done":
                         lc.record_metric(SHOWCASE_ORG_ID, SHOWCASE_PROJECT_ID, "pr.merged", row.id, {"pr": pr}, _at(hc.ob.start_date, d + 5))
 
@@ -665,9 +745,12 @@ def _seed_showcase(c) -> None:
             acknowledge_all(sara, -3)
             grant(sara, 1)
             env_check(sara, _at(sara.ob.start_date, 1))
-            add_tasks(sara, [("Read the README and the architecture notes", "learn", 5, "done", [], None),
-                             ("Add a request size limit to the webhook server", "code", 14, "done", ["webhooks/server.py"], 101),
-                             ("Write a runbook for webhook timeouts", "learn", 50, "in_progress", [], None)])
+            add_tasks(sara, [("Read the README and the architecture notes", "learn", 5, "done", ["README.md", "docs/ARCHITECTURE.md"], None),
+                             ("Add a request size limit to the webhook server", "code", 14, "done", ["webhooks/server.py", "docs/RUNBOOK.md", "tests/test_webhook.py"], 2),
+                             ("Write a runbook for webhook timeouts (Issue #6)", "learn", 50, "in_progress", ["docs/RUNBOOK.md", "webhooks/server.py"], None)])
+            for row in store.tasks(onboarding_id=sara.ob.id):
+                if "webhook timeouts" in row.title.lower():
+                    store.update_task(row.id, github_issue_number=6)
             checkin(sara, 30)
             survey("webhooks", sara.ob.start_date, 30, 1)
             lc.update_program(sara.ob.id, survey_days=[30])
@@ -679,14 +762,15 @@ def _seed_showcase(c) -> None:
             acknowledge_all(tom, -2)
             grant(tom, 2)
             env_check(tom, _at(tom.ob.start_date, 2))
-            add_tasks(tom, [("Shadow an on-call shift", "meet", 20, "done", [], None),
-                            ("Add a metric for rejected resources", "code", 14, "done", ["engine/validate.py"], 98)])
+            add_tasks(tom, [("Shadow an on-call shift", "meet", 20, "done", ["docs/ONCALL.md"], None),
+                            ("Add a metric for rejected resources", "code", 14, "done", ["engine/metrics.py", "engine/validate.py", "webhooks/server.py", "tests/test_metrics.py"], 1)])
             checkin(tom, 30)
             checkin(tom, 60)
             for d, n in ((30, 2), (60, 3)):
                 survey("engine", tom.ob.start_date, d, n)
             lc.update_program(tom.ob.id, survey_days=[30, 60])
 
+            real_cohort_prs = {"u-lina": 3, "u-noah": 2, "u-iris": 3, "u-kofi": 1}
             for key, _name, _ago, tkey, team, pr_day, merge_day, done_day in PREVIOUS:
                 ob = store.get_onboarding(uid_of(f"ob-{key[2:]}"))
                 t = tpl[tkey]
@@ -698,9 +782,9 @@ def _seed_showcase(c) -> None:
                 acknowledge_all(hc, -2)
                 grant(hc, 2)
                 env_check(hc, _at(ob.start_date, 1))
-                add_tasks(hc, [("Read the README and the architecture notes", "learn", 5, "done", [], None),
+                add_tasks(hc, [("Read the README and the architecture notes", "learn", 5, "done", ["README.md", "docs/ARCHITECTURE.md"], None),
                                (f"First change: {'validation messages' if team == 'engine' else 'webhook errors'}", "code", 14, "done",
-                                ["engine/validate.py" if team == "engine" else "webhooks/server.py"], 60 + pr_day)])
+                                ["engine/validate.py" if team == "engine" else "webhooks/server.py"], real_cohort_prs.get(key, 3))])
                 for d in T.checkin_days(t.duration_days):
                     checkin(hc, d, late=1 + late)
                     if not (key == "u-noah" and d == 90):
@@ -742,6 +826,7 @@ def _seed_showcase(c) -> None:
             store.save_chat(SHOWCASE_PROJECT_ID, uid_of("u-arjun"), "How do I run the tests locally?",
                             QAResult(status="answered", answer="Run pytest from the repository root, as the contributing guide says.",
                                      citations=[guide_cit], confidence=0.74))
+            _seed_extra_chat(c)
             question = "Who signs off a change to the staging deploy checklist?"
             draft = ("I found nothing about the staging deploy checklist in the code, the documents or the KT sessions. CODEOWNERS "
                      "gives the engine folder to one person, so the engine owner may be the one to ask. This draft is unverified.")
@@ -762,17 +847,25 @@ def _seed_showcase(c) -> None:
                 for row, (_title, _, _, st, _, _) in zip(made, rows):
                     store.update_task(row.id, status=st)
             vijay_code = store.create_tasks(ob_vijay_id, [ProposedTask(
-                title="Validate privileged init containers (Issue #12)",
-                description="Extend check_privileged in engine/validate.py so initContainers are checked alongside containers, returning violation strings without raising.",
+                title="Validate privileged init containers (Issue #4)",
+                description=(
+                    "Extend check_privileged in engine/validate.py so spec.initContainers are checked alongside "
+                    "spec.containers (reproducing examples/pod-privileged-init.yaml), returning violation strings without raising."
+                ),
                 kind="code",
                 due_in_days=16,
-                acceptance_criteria=["Checks spec.initContainers in engine/validate.py", "Returns violation strings and never raises", "Unit test added"],
-                related_paths=["engine/validate.py"],
-                issue_number=12,
+                acceptance_criteria=[
+                    "Checks spec.initContainers in engine/validate.py",
+                    "Returns violation strings and never raises",
+                    "Unit test added covering examples/pod-privileged-init.yaml",
+                ],
+                related_paths=["engine/validate.py", "examples/pod-privileged-init.yaml", "tests/test_validate.py"],
+                issue_number=4,
                 source="first_pr",
             )], vijay.ob.start_date)
             for row in vijay_code:
                 store.update_task(row.id, status="in_progress")
+            _seed_vijay_first_task(c, now)
 
             ob_sara_id = uid_of("ob-sara")
             lc.add_phase(Phase(onboarding_id=ob_sara_id, key="design_review", title="Leading a design review", due_day=75, position=4))
@@ -800,7 +893,15 @@ def _seed_showcase(c) -> None:
 
             from app.workplace_seed import seed_workplace
 
-            seed_workplace(store, lc, org_id=SHOWCASE_ORG_ID, project_id=SHOWCASE_PROJECT_ID, id_fn=uid_of)
+            seed_workplace(
+                store,
+                lc,
+                org_id=SHOWCASE_ORG_ID,
+                project_id=SHOWCASE_PROJECT_ID,
+                id_fn=uid_of,
+                issue_number=4,
+                repo_full_name=SHOWCASE_REPO,
+            )
 
         # Legal acceptances so showcase demo logins open directly on the workspace without a blocking modal
         for key, *_ in list(CORE_PEOPLE) + [(k, "", "", "", "") for k, *_ in CURRENT]:
@@ -813,3 +914,373 @@ def _seed_showcase(c) -> None:
         deps.repos = real_repos
         if real_embedder is not None:
             deps.index.embedder = real_embedder
+
+
+def _seed_kt1(c, *, refresh: bool = False) -> None:
+    store, deps = c.store, c.deps
+    m = store.get_meeting(MTG_ID)
+    if not m:
+        return
+    if not refresh and store.meeting_notes(m.id) is not None:
+        return
+    utterances = [Utterance(start_s=a, end_s=b, speaker=s, text=t) for a, b, s, t in SHOWCASE_TRANSCRIPT_1]
+    links = link_screen_moments(SHOWCASE_PROJECT_ID, m.id, m.title, MOMENTS, utterances, deps.index, meeting_end_s=270)
+    result = MeetingResult(
+        meeting_id=m.id, project_id=SHOWCASE_PROJECT_ID, title=m.title,
+        summary="Ravi explained the validation flow: validate_resource loops over matching rules, check_labels and "
+                "check_privileged return violation strings, and apply_defaults adds labels before validation runs.",
+        decisions=["Validation returns a list of violations and never raises"],
+        action_items=[ActionItem(text="Vijay to read engine/policy.py before Friday", owner_hint="Vijay", at_s=232),
+                      ActionItem(text="Vijay to look at issue #4 as a first PR", owner_hint="Vijay", at_s=245)],
+        terms=[Term(term="violation", definition="A message describing a rule the resource breaks")],
+        utterances=utterances, screen_moments=MOMENTS, kt_links=links,
+    )
+    store.save_meeting_result(result)
+    store.add_kt_links(SHOWCASE_PROJECT_ID, links)
+    deps.index.upsert(chunk_transcript(SHOWCASE_PROJECT_ID, m.id, m.title, utterances))
+    if not refresh:
+        recording_store.confirm_consent(store, m.id, uid_of("u-ravi"), legal.VERSIONS["recording"])
+        row, _ = recording_store.create_removal_request(
+            store, SHOWCASE_ORG_ID, SHOWCASE_PROJECT_ID, m.id, uid_of("u-meera"),
+            "I name a customer near the end. Can this come out?",
+        )
+        recording_store.close_removal_requests(
+            store, m.id, recording_store.DECLINED, uid_of("u-priya"),
+            "Checked with Meera: that customer is already public. The recording stays.", row["id"],
+        )
+        kt_review.open_review(store, SHOWCASE_PROJECT_ID, m.id, m.title)
+
+
+def _seed_kt2(c, now: datetime) -> None:
+    store, deps = c.store, c.deps
+    title = "KT #2: Admission webhook hardening, metrics & playground"
+    if store.get_meeting(MTG_ID_2) is None:
+        if recording_store.is_postgres(store):
+            from sqlalchemy import text
+
+            with store.tx() as conn:
+                conn.execute(text("""
+                    INSERT INTO meetings (id, org_id, project_id, title, room, status, duration_s, started_at, created_by, provider)
+                    VALUES (CAST(:id AS uuid), CAST(:o AS uuid), CAST(:p AS uuid), :title, 'kt-showcase-2', 'processing', 315,
+                            :started_at, CAST(:by AS uuid), 'manual')
+                    ON CONFLICT (id) DO NOTHING
+                """), {"id": MTG_ID_2, "o": SHOWCASE_ORG_ID, "p": SHOWCASE_PROJECT_ID, "title": title,
+                       "started_at": now - timedelta(days=1), "by": uid_of("u-meera")})
+        else:
+            store.add_meeting(Meeting(id=MTG_ID_2, project_id=SHOWCASE_PROJECT_ID, title=title,
+                                      room="kt-showcase-2", status="processing", duration_s=315, recording_uri=None,
+                                      started_at=now - timedelta(days=1)))
+    m2 = store.get_meeting(MTG_ID_2)
+    if not m2 or store.meeting_notes(m2.id) is not None:
+        return
+    utterances = [Utterance(start_s=a, end_s=b, speaker=s, text=t) for a, b, s, t in SHOWCASE_TRANSCRIPT_2]
+    links = link_screen_moments(SHOWCASE_PROJECT_ID, m2.id, m2.title, SHOWCASE_MOMENTS_2, utterances, deps.index, meeting_end_s=315)
+    result = MeetingResult(
+        meeting_id=m2.id, project_id=SHOWCASE_PROJECT_ID, title=m2.title,
+        summary=(
+            "Meera, Sara, Tom, and Ravi walked through the production admission webhook stack: handle_admission "
+            "mutates and validates AdmissionReview payloads, read_bounded_body (PR #2) caps payloads at 1 MiB with HTTP 413, "
+            "AdmissionMetrics (PR #1) exports Prometheus counters on GET /metrics, and PR #3 added the CLI validator and Admission Playground."
+        ),
+        decisions=[
+            "Reject AdmissionReview payloads over 1 MiB with HTTP 413 before JSON parsing (MAX_REQUEST_BYTES)",
+            "Keep webhook handler p99 latency under 120ms and expose Prometheus counters on GET /metrics",
+        ],
+        action_items=[
+            ActionItem(text="Sara to write webhook timeout triage steps in docs/RUNBOOK.md (Issue #6)", owner_hint="Sara", at_s=292),
+            ActionItem(text="Vijay to extend check_privileged for initContainers (Issue #4)", owner_hint="Vijay", at_s=302),
+        ],
+        terms=[
+            Term(term="AdmissionReview", definition="Kubernetes API payload sent to validating and mutating webhooks containing request.object"),
+            Term(term="JSONPatch", definition="RFC 6902 patch array returned by /mutate when apply_defaults adds default labels"),
+        ],
+        utterances=utterances, screen_moments=SHOWCASE_MOMENTS_2, kt_links=links,
+    )
+    store.save_meeting_result(result)
+    store.add_kt_links(SHOWCASE_PROJECT_ID, links)
+    deps.index.upsert(chunk_transcript(SHOWCASE_PROJECT_ID, m2.id, m2.title, utterances))
+    recording_store.confirm_consent(store, m2.id, uid_of("u-meera"), legal.VERSIONS["recording"])
+    kt_review.open_review(store, SHOWCASE_PROJECT_ID, m2.id, m2.title)
+
+
+def _seed_vijay_first_task(c, now: datetime) -> None:
+    store, lc = c.store, c.lifecycle
+    if lc is None:
+        return
+    ob_vijay_id = uid_of("ob-vijay")
+    prog = lc.get_program(ob_vijay_id)
+    if not prog:
+        return
+    if prog.first_task and prog.first_task.get("issue") == 4:
+        return
+    task = next(
+        (t for t in store.tasks(onboarding_id=ob_vijay_id) if t.kind == "code" and ("privileged init" in t.title.lower() or t.github_issue_number == 4)),
+        None,
+    )
+    clips = sorted(
+        (l for l in store.kt_links(SHOWCASE_PROJECT_ID, path="engine/validate.py") if l.confidence >= 0.5),
+        key=lambda l: -l.confidence,
+    )[:3]
+    brief = {
+        "candidate_id": f"task:{task.id}" if task else "issue:4",
+        "task_id": task.id if task else None,
+        "title": "Validate privileged init containers",
+        "issue": 4,
+        "files": ["engine/validate.py", "examples/pod-privileged-init.yaml", "tests/test_validate.py"],
+        "score": 0.95,
+        "why": [
+            "In the focus area (engine).",
+            "100% of its core code was explained in KT #1.",
+            "Small: 3 files including reproduction fixture and test.",
+            "Tests exist: tests/test_validate.py.",
+            f"Tracked live on github.com/{SHOWCASE_REPO}/issues/4.",
+        ],
+        "owners": ["ravi-dev"],
+        "tests": ["tests/test_validate.py"],
+        "kt_clips": [cl.model_dump(mode="json") for cl in clips],
+        "acceptance_criteria": [
+            "Checks spec.initContainers in engine/validate.py",
+            "Returns violation strings and never raises",
+            "Unit test added covering examples/pod-privileged-init.yaml",
+        ],
+        "next": "Run python -m pytest tests/test_validate.py, try a private review on your branch, then open the pull request.",
+        "selected_by": uid_of("u-priya"),
+        "selected_at": (now - timedelta(days=2)).isoformat(),
+    }
+    lc.update_program(ob_vijay_id, first_task=brief)
+
+
+def _seed_extra_chat(c) -> None:
+    store = c.store
+    u_vijay, u_sara = uid_of("u-vijay"), uid_of("u-sara")
+    kt2_clip = KTLink(
+        meeting_id=MTG_ID_2,
+        meeting_title="KT #2: Admission webhook hardening, metrics & playground",
+        file_path="webhooks/server.py",
+        symbol="read_bounded_body",
+        start_s=92,
+        end_s=168,
+        confidence=0.92,
+        method="symbol",
+    )
+    kt2_cit = Citation(
+        chunk_id=None,
+        source_type="transcript",
+        label="KT #2: Admission webhook hardening, metrics & playground, 1:32",
+        ref={"meeting_id": MTG_ID_2, "start_s": 92},
+    )
+    runbook_cit = Citation(chunk_id=None, source_type="doc", label="docs/RUNBOOK.md", ref={"path": "docs/RUNBOOK.md"})
+    metrics_cit = Citation(chunk_id=None, source_type="code", label="engine/metrics.py", ref={"path": "engine/metrics.py"})
+
+    vijay_hist = store.chat_history(SHOWCASE_PROJECT_ID, u_vijay)
+    if not any("request size" in str(m.get("question", "")).lower() or "metrics" in str(m.get("question", "")).lower() for m in vijay_hist):
+        store.save_chat(
+            SHOWCASE_PROJECT_ID,
+            u_vijay,
+            "How does the admission webhook cap request sizes and expose rejection metrics?",
+            QAResult(
+                status="answered",
+                answer=(
+                    "In webhooks/server.py, read_bounded_body enforces MAX_REQUEST_BYTES (1 MiB) before parsing JSON and returns HTTP 413 "
+                    "on oversized AdmissionReview payloads (shipped in PR #2). Rejection counts are recorded per policy, kind, and rule by "
+                    "AdmissionMetrics in engine/metrics.py and served in Prometheus format on GET /metrics (shipped in PR #1)."
+                ),
+                citations=[kt2_cit, metrics_cit, runbook_cit],
+                kt_clips=[kt2_clip],
+                confidence=0.91,
+            ),
+        )
+    sara_hist = store.chat_history(SHOWCASE_PROJECT_ID, u_sara)
+    if not any("413" in str(m.get("question", "")) or "runbook" in str(m.get("question", "")).lower() for m in sara_hist):
+        store.save_chat(
+            SHOWCASE_PROJECT_ID,
+            u_sara,
+            "Where is the triage checklist for webhook HTTP 413 payload errors?",
+            QAResult(
+                status="answered",
+                answer=(
+                    "docs/RUNBOOK.md covers oversized payload 413 triage alongside the 1 MiB MAX_REQUEST_BYTES ceiling added in PR #2 "
+                    "and the /healthz + /metrics verification probes."
+                ),
+                citations=[runbook_cit, kt2_cit],
+                kt_clips=[kt2_clip],
+                confidence=0.88,
+            ),
+        )
+
+
+def _sync_showcase_live(c) -> None:
+    """Idempotently upgrades an already-seeded showcase org (e.g. live Neon Postgres) to the real Mini Policy Engine repo."""
+    from app.agents.specialists.librarian.agent import ingest_repo
+    from app.workplace_seed import seed_workplace
+
+    deps, store, lc = c.deps, c.store, c.lifecycle
+    now = datetime.now(timezone.utc)
+    local_repo = local_repo_source(c.settings)
+
+    # 1. Ensure repo & project metadata point to real GitHub repo
+    if recording_store.is_postgres(store):
+        from sqlalchemy import text
+
+        with store.tx() as conn:
+            conn.execute(
+                text("UPDATE projects SET description = :d WHERE id = CAST(:p AS uuid) AND description IS DISTINCT FROM :d"),
+                {"p": SHOWCASE_PROJECT_ID, "d": SHOWCASE_DESC},
+            )
+            conn.execute(
+                text("UPDATE repositories SET full_name = :r WHERE project_id = CAST(:p AS uuid) AND full_name IS DISTINCT FROM :r"),
+                {"p": SHOWCASE_PROJECT_ID, "r": SHOWCASE_REPO},
+            )
+    else:
+        inner = store.__dict__.get("_store", store)
+        if SHOWCASE_PROJECT_ID in inner.projects:
+            inner.projects[SHOWCASE_PROJECT_ID] = inner.projects[SHOWCASE_PROJECT_ID].model_copy(update={"description": SHOWCASE_DESC})
+        for rid, r in list(inner.repos.items()):
+            if r.project_id == SHOWCASE_PROJECT_ID and r.full_name != SHOWCASE_REPO:
+                inner.repos[rid] = r.model_copy(update={"full_name": SHOWCASE_REPO})
+
+    # 2. Re-index full showcase_repo & refresh KT #1 + seed KT #2 if not yet upgraded
+    paths = set(c.index.all_paths(SHOWCASE_PROJECT_ID))
+    repos = store.repos_for(SHOWCASE_PROJECT_ID)
+    repo = repos[0] if repos else None
+    need_reindex = repo is not None and ("engine/cli.py" not in paths or "engine/metrics.py" not in paths or repo.last_indexed_sha != SHOWCASE_HEAD_SHA)
+    need_kt2 = store.get_meeting(MTG_ID_2) is None or store.meeting_notes(MTG_ID_2) is None
+
+    if need_reindex or need_kt2:
+        real_llm, real_repos = deps.llm, deps.repos
+        real_embedder = getattr(deps.index, "embedder", None)
+        deps.llm = OfflineLLM()
+        if hasattr(deps.repos, "local"):
+            deps.repos.local = local_repo
+        else:
+            deps.repos = local_repo
+        if real_embedder is not None:
+            deps.index.embedder = _SafeEmbedder(real_embedder, c.settings.embedding_dim)
+        try:
+            if need_reindex and repo is not None:
+                store.update_repo(repo.id, status="pending")
+                ingest_repo(deps, store.get_repo(repo.id), "main")
+                _seed_kt1(c, refresh=True)
+            if need_kt2:
+                _seed_kt2(c, now)
+        finally:
+            deps.llm = real_llm
+            deps.repos = real_repos
+            if real_embedder is not None:
+                deps.index.embedder = real_embedder
+
+    # 3. Upgrade tasks so every PR link and issue number resolves to real github.com/VijayabaskarR-06/mini-policy-engine
+    ac_vijay = [
+        "Checks spec.initContainers in engine/validate.py",
+        "Returns violation strings and never raises",
+        "Unit test added covering examples/pod-privileged-init.yaml",
+    ]
+    for idx, t in enumerate(store.tasks(project_id=SHOWCASE_PROJECT_ID)):
+        tl = t.title.lower()
+        if "privileged init containers" in tl and (t.github_issue_number != 4 or "#12" in t.title):
+            store.update_task(
+                t.id,
+                title="Validate privileged init containers (Issue #4)",
+                description=(
+                    "Extend check_privileged in engine/validate.py so spec.initContainers are checked alongside "
+                    "spec.containers (reproducing examples/pod-privileged-init.yaml), returning violation strings without raising."
+                ),
+                github_issue_number=4,
+                related_paths=["engine/validate.py", "examples/pod-privileged-init.yaml", "tests/test_validate.py"],
+            )
+            if recording_store.is_postgres(store):
+                from sqlalchemy import text
+
+                with store.tx() as conn:
+                    conn.execute(
+                        text("UPDATE tasks SET acceptance_criteria = CAST(:ac AS jsonb) WHERE id = CAST(:id AS uuid)"),
+                        {"id": t.id, "ac": json.dumps(ac_vijay)},
+                    )
+            else:
+                store.update_task(t.id, acceptance_criteria=ac_vijay)
+        elif "metric for rejected resources" in tl and (t.pr_number != 1 or (t.pr_url or "").find(SHOWCASE_REPO) == -1):
+            store.update_task(
+                t.id,
+                pr_number=1,
+                pr_url=f"{SHOWCASE_REPO_URL}/pull/1",
+                related_paths=["engine/metrics.py", "engine/validate.py", "webhooks/server.py", "tests/test_metrics.py"],
+            )
+        elif "request size limit" in tl and (t.pr_number != 2 or (t.pr_url or "").find(SHOWCASE_REPO) == -1):
+            store.update_task(
+                t.id,
+                pr_number=2,
+                pr_url=f"{SHOWCASE_REPO_URL}/pull/2",
+                related_paths=["webhooks/server.py", "docs/RUNBOOK.md", "tests/test_webhook.py"],
+            )
+        elif "runbook for webhook timeouts" in tl and (t.github_issue_number != 6 or "#6" not in t.title):
+            store.update_task(
+                t.id,
+                title="Write a runbook for webhook timeouts (Issue #6)",
+                github_issue_number=6,
+                related_paths=["docs/RUNBOOK.md", "webhooks/server.py"],
+            )
+        elif t.pr_url and "demo/mini-policy-engine/pull/" in t.pr_url:
+            mapped = (idx % 3) + 1
+            store.update_task(t.id, pr_number=mapped, pr_url=f"{SHOWCASE_REPO_URL}/pull/{mapped}")
+
+    # 4. Refresh pending task_plan approvals & workplace text on Postgres if old #12 / demo/mini-policy-engine strings remain
+    if recording_store.is_postgres(store):
+        from sqlalchemy import text
+
+        with store.tx() as conn:
+            conn.execute(
+                text("""
+                    UPDATE approvals
+                    SET payload = CAST(replace(replace(payload::text, 'issue #12', 'issue #4'), '"issue_number": 12', '"issue_number": 4') AS jsonb)
+                    WHERE project_id = CAST(:p AS uuid) AND (payload::text LIKE '%issue #12%' OR payload::text LIKE '%"issue_number": 12%')
+                """),
+                {"p": SHOWCASE_PROJECT_ID},
+            )
+            conn.execute(
+                text("""
+                    UPDATE leave_requests
+                    SET handover_notes = replace(handover_notes, 'PR #12', 'Issue #4')
+                    WHERE org_id = CAST(:o AS uuid) AND handover_notes LIKE '%PR #12%'
+                """),
+                {"o": SHOWCASE_ORG_ID},
+            )
+            conn.execute(
+                text("""
+                    UPDATE team_messages
+                    SET attachment = CAST(replace(attachment::text, 'Issue #12', 'Issue #4') AS jsonb)
+                    WHERE org_id = CAST(:o AS uuid) AND attachment IS NOT NULL AND attachment::text LIKE '%Issue #12%'
+                """),
+                {"o": SHOWCASE_ORG_ID},
+            )
+
+    # 5. Ensure Vijay's FirstTaskBrief, Ask Q&A, and Workplace #ship-log announcement are present
+    _seed_vijay_first_task(c, now)
+    _seed_extra_chat(c)
+    seed_workplace(
+        store,
+        lc,
+        org_id=SHOWCASE_ORG_ID,
+        project_id=SHOWCASE_PROJECT_ID,
+        id_fn=uid_of,
+        issue_number=4,
+        repo_full_name=SHOWCASE_REPO,
+    )
+    # Ensure #ship-log announcement message exists even on previously seeded workplaces
+    from app.adapters import workplace_store as ws
+
+    ws.create_message(
+        store,
+        message_id=uid_of("cmsg-ship-2"),
+        org_id=SHOWCASE_ORG_ID,
+        project_id=SHOWCASE_PROJECT_ID,
+        channel_id=uid_of("ch-ship-log"),
+        sender_id=uid_of("u-meera"),
+        body=(
+            f"Live on GitHub (`github.com/{SHOWCASE_REPO}`): PR #1 (Prometheus admission metrics by @Tom), "
+            "PR #2 (1 MiB webhook request limit by @Sara), and PR #3 (CLI validator & Admission Playground) "
+            "are all merged on `main`. Open issues #4–#7 are ready for newcomer picks!"
+        ),
+        attachment={"kind": "code", "label": f"{SHOWCASE_REPO} · main", "href": "/code", "meta": "PRs #1–#3 merged"},
+        reactions={"🚀": [uid_of("u-priya"), uid_of("u-ravi"), uid_of("u-vijay"), uid_of("u-sara"), uid_of("u-tom")], "🔥": [uid_of("u-arjun")]},
+        created_at=now - timedelta(hours=12),
+    )

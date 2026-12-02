@@ -1,0 +1,13 @@
+services:
+  policy-webhook:
+    build: .
+    ports:
+      - "8443:8443"
+    environment:
+      PORT: "8443"
+      POLICY_PATH: "/app/policies/production.yaml"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8443/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3

@@ -1,0 +1,25 @@
+# Reproducer for the privileged initContainer gap:
+# check_privileged currently inspects spec.containers only, allowing privileged initContainers through.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sneaky-init-pod
+  namespace: payments
+  labels:
+    team: policy-engine
+    service: migrations
+spec:
+  initContainers:
+    - name: db-bootstrap
+      image: ghcr.io/vijayabaskarr-06/db-init:1.0.0
+      securityContext:
+        privileged: true
+  containers:
+    - name: api
+      image: ghcr.io/vijayabaskarr-06/api:2.1.0
+      securityContext:
+        privileged: false
+      resources:
+        limits:
+          cpu: "250m"
+          memory: "256Mi"

@@ -1,0 +1,13 @@
+name: default-baseline
+version: v1
+enforce: true
+description: Baseline Kubernetes admission policy for development and staging clusters.
+rules:
+  - name: require-ownership-labels
+    kind: Pod
+    require_labels:
+      - team
+      - managed-by
+  - name: no-privileged-pods
+    kind: Pod
+    deny_privileged: true

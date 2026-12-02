@@ -31,6 +31,7 @@ COPY db ./db
 COPY eval ./eval
 COPY scripts ./scripts
 COPY sample_repo ./sample_repo
+COPY showcase_repo ./showcase_repo
 # The user the API runs as, and the folders it writes to: demo mode's files (.blobs) and keys (.data) under /app, and /data,
 # the data folder of a self-hosted release (which mounts the operator's DATA_DIR there).
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin ww \

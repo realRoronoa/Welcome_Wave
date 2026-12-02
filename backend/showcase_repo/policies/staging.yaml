@@ -1,0 +1,16 @@
+name: staging-audit
+version: v1
+enforce: false
+description: Audit-only policy for staging — reports warnings in AdmissionReview without blocking deploys.
+rules:
+  - name: staging-labels
+    kind: Pod
+    require_labels:
+      - team
+      - managed-by
+  - name: staging-no-privileged
+    kind: Pod
+    deny_privileged: true
+  - name: staging-limits
+    kind: Pod
+    require_resource_limits: true

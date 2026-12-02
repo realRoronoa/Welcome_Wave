@@ -1,0 +1,27 @@
+name: production-strict
+version: v1
+enforce: true
+description: Production admission guardrails — ownership labels, non-privileged workloads, approved registries, and resource limits.
+rules:
+  - name: require-prod-labels
+    kind: Pod
+    require_labels:
+      - team
+      - service
+      - managed-by
+  - name: deny-privileged-containers
+    kind: Pod
+    deny_privileged: true
+  - name: trusted-registries-only
+    kind: Pod
+    allowed_registries:
+      - gcr.io/welcome-wave/
+      - ghcr.io/vijayabaskarr-06/
+      - registry.k8s.io/
+  - name: require-cpu-memory-limits
+    kind: Pod
+    require_resource_limits: true
+  - name: block-kube-system-workloads
+    kind: Pod
+    blocked_namespaces:
+      - kube-system

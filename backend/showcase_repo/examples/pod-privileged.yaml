@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: root-escape-pod
+  namespace: payments
+  labels:
+    team: policy-engine
+    service: root-escape
+spec:
+  containers:
+    - name: app
+      image: docker.io/library/ubuntu:22.04
+      securityContext:
+        privileged: true

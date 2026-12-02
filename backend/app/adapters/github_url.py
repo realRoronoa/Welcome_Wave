@@ -179,14 +179,16 @@ class GitHubByUrl:
 
 
 class RepoRouter:
-    """The GitHub App client for repositories installed through it, a local sample repo for `demo/mini-policy-engine` when
+    """The GitHub App client for repositories installed through it, a local mirror for showcase/demo repositories when
     provided, and the URL client for every other."""
+
+    _LOCAL_NAMES = frozenset({"demo/mini-policy-engine", "vijayabaskarr-06/mini-policy-engine"})
 
     def __init__(self, by_url: GitHubByUrl, app=None, local=None):
         self.by_url, self.app, self.local = by_url, app, local
 
     def _for(self, installation_id, full_name: str = ""):
-        if self.local is not None and (full_name or "").lower() == "demo/mini-policy-engine":
+        if self.local is not None and not installation_id and (full_name or "").lower() in self._LOCAL_NAMES:
             return self.local
         return self.app if (installation_id and self.app) else self.by_url
 

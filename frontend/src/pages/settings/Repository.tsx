@@ -66,7 +66,13 @@ export default function Repository({ d, reload }: SectionProps) {
           <div className="set-repo-main">
             <span className="set-repo-mark"><GitHubMark size={22} /></span>
             <div className="set-repo-text">
-              <p className="set-repo-name"><code>{repo.full_name}</code></p>
+              <p className="set-repo-name">
+                {repo.full_name.includes("/") && !repo.full_name.startsWith("demo/") ? (
+                  <a href={`https://github.com/${repo.full_name}`} target="_blank" rel="noreferrer"><code>{repo.full_name}</code></a>
+                ) : (
+                  <code>{repo.full_name}</code>
+                )}
+              </p>
               <p className="set-repo-via"><span className={`set-live ${repo.status === "ready" ? "on" : ""}`} aria-hidden="true" />{via}</p>
             </div>
             <span className={`status s-${repo.status}`}>{STATUS[repo.status] ?? repo.status}</span>

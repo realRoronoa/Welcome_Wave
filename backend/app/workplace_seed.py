@@ -144,6 +144,8 @@ def seed_workplace(
     org_id: str,
     project_id: str,
     id_fn: Callable[[str], str] = lambda s: s,
+    issue_number: int = 12,
+    repo_full_name: str = "demo/mini-policy-engine",
 ) -> None:
     """Idempotently seeds reimbursements, leave requests, and strict team-scoped chat conversations (and backfills v2 upgrades)."""
     existing_claims = ws.list_claims(store, org_id, project_id)
@@ -346,7 +348,7 @@ def seed_workplace(
             "days": 2.0,
             "reason": "Family wedding travel",
             "handover_to": u_ravi,
-            "handover_notes": "PR #12 initContainer validation draft pushed; Ravi has branch context & test fixtures.",
+            "handover_notes": f"Issue #{issue_number} initContainer validation draft pushed; Ravi has branch context & test fixtures.",
             "status": "pending",
             "created_at": now - timedelta(hours=9),
         },
@@ -533,6 +535,23 @@ def seed_workplace(
         pinned=True,
         created_at=now - timedelta(hours=26),
     )
+    if repo_full_name != "demo/mini-policy-engine":
+        ws.create_message(
+            store,
+            message_id=id_fn("cmsg-ship-2"),
+            org_id=org_id,
+            project_id=project_id,
+            channel_id=ch_ship["id"],
+            sender_id=u_meera,
+            body=(
+                f"Live on GitHub (`github.com/{repo_full_name}`): PR #1 (Prometheus admission metrics by @Tom), "
+                "PR #2 (1 MiB webhook request limit by @Sara), and PR #3 (CLI validator & Admission Playground) "
+                "are all merged on `main`. Open issues #4–#7 are ready for newcomer picks!"
+            ),
+            attachment={"kind": "code", "label": f"{repo_full_name} · main", "href": "/code", "meta": "PRs #1–#3 merged"},
+            reactions={"🚀": [u_priya, u_ravi, u_vijay, u_sara, u_tom], "🔥": [u_arjun]},
+            created_at=now - timedelta(hours=12),
+        )
 
     # Messages in private #policy-engine (Vijay's squad — strictly hidden from Arjun & Sara!)
     m_eng_1 = ws.create_message(
@@ -558,7 +577,7 @@ def seed_workplace(
         sender_id=u_vijay,
         body="Got it @Ravi! Extending `check_privileged` to inspect `spec.initContainers` now — will push a draft PR before standup.",
         parent_id=m_eng_1["id"],
-        attachment={"kind": "task", "label": "Issue #12 · Validate privileged init containers", "href": "/tasks", "meta": "In progress"},
+        attachment={"kind": "task", "label": f"Issue #{issue_number} · Validate privileged init containers", "href": "/tasks", "meta": "In progress"},
         reactions={"👍": [u_ravi]},
         created_at=now - timedelta(hours=8),
     )

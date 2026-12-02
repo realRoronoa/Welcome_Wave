@@ -1,0 +1,7 @@
+# Code owners for Mini Policy Engine
+# Every PR touching an owned path automatically requests review from its squad lead.
+*            @priya-mgr
+/engine/     @ravi-dev
+/webhooks/   @meera-dev
+/policies/   @ravi-dev
+/docs/       @priya-mgr

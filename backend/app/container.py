@@ -233,12 +233,12 @@ def llm_for(settings: Settings, local_files=None):
 def _self_hosted(settings: Settings) -> Container:
     """The real application on one machine: Postgres, Firebase sign-in, Claude/Gemini through an API key (or nothing, said plainly),
     files on disk, background work in this process (app/selfhost.py), repositories connected by URL and watched for changes."""
+    from app import showcase
     from app.adapters.github import GitHubApp
     from app.adapters.github_url import GitHubByUrl, RepoRouter
     from app.adapters.lifecycle_pg import PgLifecycleStore
-    from app.adapters.memory import LocalRepoSource, ServedLocalStorage, signing_key
+    from app.adapters.memory import ServedLocalStorage, signing_key
     from app.adapters.postgres import PgIndex
-    from app.seed import DEMO_ISSUES, DEMO_PR_FILES
     from app.selfhost import LocalQueue
     from app.services.embeddings import HashEmbedder, NoEmbedder, VertexEmbedder
 
@@ -246,10 +246,7 @@ def _self_hosted(settings: Settings) -> Container:
     lifecycle = PgLifecycleStore(engine)
     blobs = ServedLocalStorage(settings.data_path, signing_key(settings.data_path, settings.blob_signing_key))
     app_client = GitHubApp(settings.github_app_id, settings.github_private_key) if settings.github_app_id and settings.github_private_key else None
-    repo_root = Path(settings.demo_repo_path)
-    if not repo_root.is_absolute():
-        repo_root = Path(__file__).resolve().parents[1] / repo_root
-    local_repo = LocalRepoSource(str(repo_root), issues=DEMO_ISSUES, default_pr=DEMO_PR_FILES) if settings.demo_showcase and repo_root.exists() else None
+    local_repo = showcase.local_repo_source(settings) if settings.demo_showcase else None
     embedder = VertexEmbedder(settings) if settings.gemini_api_key else (HashEmbedder(settings.embedding_dim) if settings.anthropic_api_key else NoEmbedder(settings.embedding_dim))
     deps = Deps(
         settings=settings,
