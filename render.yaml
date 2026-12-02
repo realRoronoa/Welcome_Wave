@@ -70,6 +70,15 @@ services:
         sync: false
       - key: ANTHROPIC_API_KEY
         sync: false
+      # Trace agent runs to the project's LangSmith workspace. Keep the key in Render, never in this file.
+      - key: LANGSMITH_TRACING
+        value: "true"
+      - key: LANGSMITH_PROJECT
+        value: welcome-wave-production
+      - key: LANGSMITH_ENDPOINT
+        value: https://api.smith.langchain.com
+      - key: LANGSMITH_API_KEY
+        sync: false
 
       # --- Recommended persistent secrets (so tokens/links survive container restarts) ---
       - key: TOKEN_ENCRYPTION_KEY

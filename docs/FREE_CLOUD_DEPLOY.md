@@ -31,7 +31,8 @@ Deploy Welcome Wave without Google Cloud billing using three free tiers:
    - **Database:** `DATABASE_URL_OWNER`, `APP_DB_PASSWORD`, `DATABASE_URL`
    - **App URL:** `PUBLIC_URL` (set to your Vercel URL once deployed, e.g. `https://welcome-wave.vercel.app`)
    - **Auth (free Firebase Spark plan):** `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`
-   - **AI:** `GEMINI_API_KEY`
+   - **AI:** `GEMINI_API_KEY` and, if Claude is primary, `ANTHROPIC_API_KEY`
+   - **LangSmith tracing:** set `LANGSMITH_API_KEY` in Render. The Blueprint enables tracing and sends agent runs to the `welcome-wave-production` project; no key is stored in Git.
    - **Optional:** `GITHUB_TOKEN`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `SMTP_*`, `AGORA_*`, `MURF_API_KEY`, `VOICE_TOOL_URL`
 4. Deploy and check `https://<your-render-service>.onrender.com/health/ready` returns `{"ok": true}`.
 
