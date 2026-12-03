@@ -17,7 +17,7 @@ RUN npm run build \
       -size +1k -exec gzip -9 -k -n {} +
 
 # nginx 1.30 (stable) on a supported Alpine; runs as the image's unprivileged nginx user, not root
-FROM nginx:1.30-alpine@sha256:901e593c95dc85f5a729f5765516321366ef4ac401821431d408897e95287d0a
+FROM nginx:1.31-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
 COPY --from=build /web/dist /usr/share/nginx/html
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 RUN sed -i '/^user /d' /etc/nginx/nginx.conf \
