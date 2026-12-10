@@ -1,6 +1,6 @@
 # Follow-up implementation and deployment — 10 December 2026
 
-The follow-up implements real squad audio using the existing Agora SDK, scoped renewable tokens, microphone publishing/subscription, mute, reconnection status, heartbeat, stale presence expiry, atomic concurrent joins, and cleanup on leave/navigation. No new runtime dependency was added.
+The follow-up implements real squad audio using the existing Agora SDK, scoped renewable tokens, microphone publishing/subscription, mute, reconnection status, heartbeat, stale presence expiry, atomic concurrent joins, and cleanup on leave/navigation. No new direct runtime dependency was added. Firebase was upgraded to 13.5.x to remove the remaining Firebase/Firestore advisories; the runtime npm audit now reports zero vulnerabilities.
 
 Annual leave and reimbursement entitlements now use calendar years and reset January 1 with no carryover. Leave spanning New Year is split into business days per year; receipt date determines the reimbursement year. History is retained. The UI follows the selected dates, displays the applicable year and explains the policy. Organisation-scoped transaction locks prevent concurrent claims/leave decisions from bypassing balances or overlap checks.
 
