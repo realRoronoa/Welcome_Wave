@@ -86,6 +86,8 @@ type Claim = {
 };
 
 type Summary = {
+  allowance_year: number;
+  rollover_policy: string;
   total_limit_cents: number;
   approved_cents: number;
   paid_cents: number;
@@ -367,14 +369,18 @@ export default function Wallet() {
   });
   const [savingPolicy, setSavingPolicy] = useState(false);
 
+  const loadVersion = useRef(0);
+  const allowanceYear = Number(incurredOn.slice(0, 4)) || new Date().getFullYear();
   const load = useCallback(() => {
-    api<Summary>(`/reimbursements/summary?project_id=${encodeURIComponent(project.id)}`)
+    const version = ++loadVersion.current;
+    api<Summary>(`/reimbursements/summary?project_id=${encodeURIComponent(project.id)}&year=${allowanceYear}`)
       .then((res) => {
+        if (loadVersion.current !== version) return;
         setData(res);
         setError(null);
       })
-      .catch((e) => setError(e));
-  }, [project.id]);
+      .catch((e) => { if (loadVersion.current === version) setError(e); });
+  }, [project.id, allowanceYear]);
 
   useEffect(() => {
     setData(null);
@@ -669,6 +675,7 @@ export default function Wallet() {
       <header className="wl-head">
         <div className="wl-title-row">
           <h1>Wallet</h1>
+          <p className="en-hint">{data.allowance_year} allowances · Reset January 1 · No carryover</p>
           <span className="wl-pill-subtle">{money(data.total_limit_cents)} / yr</span>
         </div>
         <div className="wl-head-actions">
@@ -1021,6 +1028,7 @@ export default function Wallet() {
                 onChange={(e) => setIncurredOn(e.target.value)}
                 required
               />
+              <span className="en-hint">Charged to {allowanceYear}. Allowances reset January 1; unused funds do not carry over.</span>
             </div>
           </div>
 

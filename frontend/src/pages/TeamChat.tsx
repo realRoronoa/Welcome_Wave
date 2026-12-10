@@ -6,6 +6,7 @@ import { useSession } from "../session";
 import { toast } from "../ui";
 import "./Wallet.css";
 import "./TeamChat.css";
+import { useHuddleAudio } from "./useHuddleAudio";
 
 type HuddleParticipant = {
   user_id: string;
@@ -109,7 +110,7 @@ const SLASH_COMMANDS = [
   { cmd: "/decision", label: "Log decision record", hint: "Highlighted teal architectural decision" },
   { cmd: "/code", label: "Insert code snippet", hint: "Formatted monospace block with Copy" },
   { cmd: "/standup", label: "Daily standup", hint: "Yesterday · Today · Blockers template" },
-  { cmd: "/huddle", label: "Start or join huddle", hint: "Live squad audio/presence room" },
+  { cmd: "/huddle", label: "Start or join huddle", hint: "Live squad audio room" },
   { cmd: "/summarize", label: "AI channel catch-up", hint: "Instant digest of decisions & actions" },
 ];
 
@@ -319,6 +320,10 @@ export default function TeamChat() {
   const activeIdRef = useRef<string | null>(null);
   activeIdRef.current = activeId;
 
+  const audio = useHuddleAudio(project.id, (cid, state) => {
+    if (activeIdRef.current === cid) setHuddle(state.active ? state : null);
+  });
+
   const loadMessages = useCallback(async (cid: string) => {
     try {
       const res = await api<{
@@ -423,20 +428,21 @@ export default function TeamChat() {
   const triggerHuddle = useCallback(
     async (action: "join" | "leave" | "toggle_mute" | "toggle_hand") => {
       if (!activeId) return;
+      if (action === "join") { await audio.join(activeId); void loadChannels(); return; }
+      if (action === "leave") { await audio.leave(); void loadChannels(); return; }
+      if (action === "toggle_mute") { await audio.toggleMute(); return; }
       try {
         const updated = await api<HuddleState>(`/team-chat/channels/${encodeURIComponent(activeId)}/huddle`, {
           method: "POST",
           body: JSON.stringify({ action, title: `${activeChannel?.display_name || "Squad"} Huddle` }),
         });
         setHuddle(updated.active ? updated : null);
-        if (action === "join") toast("Joined live Squad Huddle");
-        if (action === "leave") toast("Left huddle");
         void loadChannels();
       } catch (err: any) {
         toast(err?.message || "Could not update huddle", "error");
       }
     },
-    [activeId, activeChannel?.display_name, loadChannels]
+    [activeId, activeChannel?.display_name, loadChannels, audio.join, audio.leave, audio.toggleMute]
   );
 
   // Slash command & @mention triggers
@@ -940,9 +946,9 @@ export default function TeamChat() {
                 <button
                   type="button"
                   className={`tc-head-btn${huddle?.active ? " huddle-live" : ""}`}
-                  onClick={() => void triggerHuddle(myHuddleSeat ? "leave" : "join")}
+                  disabled={audio.phase === "connecting"} onClick={() => void triggerHuddle(audio.channelId === activeId ? "leave" : "join")}
                 >
-                  🎧 {huddle?.active ? (myHuddleSeat ? `In Huddle (${huddle.participants.length})` : `Join Huddle (${huddle.participants.length})`) : "Huddle"}
+                  🎧 {audio.phase === "connecting" ? "Connecting…" : huddle?.active ? (audio.channelId === activeId ? `In Huddle (${huddle.participants.length})` : `Join Huddle (${huddle.participants.length})`) : "Huddle"}
                 </button>
                 <button
                   type="button"
@@ -963,31 +969,31 @@ export default function TeamChat() {
               </div>
             </header>
 
-            {/* Live Squad Huddle Acoustic Bar */}
+            {audio.error && <p className="error" role="alert">{audio.error}</p>}
+            {audio.channelId && audio.channelId !== activeId && <div className="ww-panel" role="status">
+              Connected to a huddle in another channel. <button type="button" onClick={() => void audio.leave()}>Leave call</button>
+            </div>}
+            {/* Peer audio and channel presence. */}
             {huddle?.active && (
               <div className="tc-huddle-bar ww-panel">
                 <div className="tc-huddle-left">
-                  <span className="tc-wave" aria-hidden="true">
-                    <i /><i /><i /><i /><i />
-                  </span>
                   <strong style={{ fontSize: 12.5 }}>{huddle.title || "Live Squad Huddle"}</strong>
+                  <span style={{ fontSize: 12 }} role="status">{audio.channelId === activeId ? (audio.phase === "reconnecting" ? "Reconnecting audio…" : "Audio connected") : "Join to connect your microphone"}</span>
                   <div className="tc-huddle-peers">
                     {huddle.participants.map((p) => (
                       <span key={p.user_id} className="tc-huddle-chip">
-                        {p.muted ? "🔇" : "🎙️"} {cleanName(p.name)}
+                        {p.muted ? "🔇 " : "🎙️ "}{cleanName(p.name)}
                         {p.hand_raised && " ✋"}
                       </span>
                     ))}
                   </div>
                 </div>
                 <div className="tc-huddle-actions">
-                  {myHuddleSeat ? (
+                  {audio.channelId === activeId ? (
                     <>
-                      <button type="button" className="tc-head-btn" onClick={() => void triggerHuddle("toggle_mute")}>
-                        {myHuddleSeat.muted ? "Unmute" : "Mute"}
-                      </button>
+                      <button type="button" className="tc-head-btn" aria-pressed={audio.muted} onClick={() => void audio.toggleMute()}>{audio.muted ? "Unmute" : "Mute"}</button>
                       <button type="button" className="tc-head-btn" onClick={() => void triggerHuddle("toggle_hand")}>
-                        {myHuddleSeat.hand_raised ? "Lower ✋" : "Raise ✋"}
+                        {myHuddleSeat?.hand_raised ? "Lower ✋" : "Raise ✋"}
                       </button>
                       <button type="button" className="wl-act-btn reject" onClick={() => void triggerHuddle("leave")}>
                         Leave

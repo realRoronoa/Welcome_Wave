@@ -1219,7 +1219,7 @@ def test_members_roles_and_deactivation(store, monkeypatch):
     assert store.user_by_firebase(uid).status == "deactivated"
     monkeypatch.setattr(auth, "_verify", lambda c, a: auth.Identity(uid=uid, email=email, email_verified=True, name="Esi"))
     with pytest.raises(HTTPException) as refused:
-        auth._resolve(SimpleNamespace(settings=SimpleNamespace(is_demo=False), store=store), "Bearer t", None)
+        auth._resolve(SimpleNamespace(settings=SimpleNamespace(is_demo=False, demo_showcase=False), store=store), "Bearer t", None)
     assert refused.value.status_code == 403 and refused.value.detail["code"] == "deactivated"
     current_org.set(admin.org_id)
     assert store.set_member_status(admin.org_id, expert.id, "active").status == "active"

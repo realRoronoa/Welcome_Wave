@@ -83,6 +83,7 @@ jobs:
           pip install "$(grep '^pytest==' requirements-dev.txt)"
       - name: Tests, the Postgres ones included
         run: |
+          set -o pipefail
           python -m pytest -q -rs | tee pytest.log
           if grep -q "TEST_PG_ADMIN_URL" pytest.log; then echo "Postgres tests were skipped; here they must run."; exit 1; fi
 
@@ -100,6 +101,8 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+      - name: Audio lifecycle unit tests
+        run: npm test
       - name: Type-check
         run: npx tsc --noEmit -p .
       - name: Build

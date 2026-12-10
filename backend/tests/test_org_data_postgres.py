@@ -75,7 +75,8 @@ def test_the_export_is_survey_aggregates_only_and_delete_finds_files_threads_and
     c = _container(engine, store, lc)
     blobs = LocalBlobStorage(str(tmp_path))
     c.deps.blobs = blobs
-    for uri in ("gs://local/docs/od/guide.md", "gs://local/recordings/od/a.mp4"):
+    uris = {"gs://local/docs/od/guide.md", "gs://local/recordings/od/a.mp4", "gs://local/recordings/od/a.mp4.transcript.txt"}
+    for uri in uris:
         blobs.put(uri, b"x")
     threads: list[str] = []
     c.checkpointer = SimpleNamespace(delete_thread=threads.append)
@@ -85,10 +86,10 @@ def test_the_export_is_survey_aggregates_only_and_delete_finds_files_threads_and
     assert {(a["day"], a["respondents"], a["status"]) for a in data["survey_aggregates"]} == {(30, 5, "ok"), (60, 3, "not_enough_data")}
     assert doc and not any(k for rows in data.values() for r in rows for k in r if "token" in k or k == "cohort")
 
-    assert set(lc.org_blob_uris(a_admin.org_id)) == {"gs://local/docs/od/guide.md", "gs://local/recordings/od/a.mp4"}
+    assert set(lc.org_blob_uris(a_admin.org_id)) == uris
     assert lc.org_thread_ids(a_admin.org_id) == [approval.thread_id]
     counts = orgdata.delete(c, a_admin.org_id)
-    assert counts["stored_files"] == 2 and counts["checkpoint_threads"] == 1 and threads == [approval.thread_id]
+    assert counts["stored_files"] == 3 and counts["checkpoint_threads"] == 1 and threads == [approval.thread_id]
     assert counts["outbox"] == 2 and counts["onboarding_programs"] == 1
     assert not (tmp_path / "local" / "docs").exists()  # the files and the folders they left empty
     current_org.set(None)

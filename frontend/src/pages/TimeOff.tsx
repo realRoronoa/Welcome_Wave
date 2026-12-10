@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { LoadError, LcSkeleton } from "../lifecycle/kit";
 import { useLive } from "../live";
@@ -49,6 +49,8 @@ type Teammate = {
 };
 
 type LeaveSummary = {
+  allowance_year: number;
+  balances_by_year: Record<string, Balance[]>;
   today: string;
   balances: Balance[];
   my_requests: LeaveRow[];
@@ -124,6 +126,8 @@ function cleanName(name?: string | null): string {
 }
 
 function exportLeaveIcs(req: LeaveRow, projectName: string) {
+  // Calendar TEXT values escape separators and newlines so user text cannot create extra event fields.
+  const escapeText = (value: string) => value.replace(/\\/g, "\\\\").replace(/\r\n|\r|\n/g, "\\n").replace(/;/g, "\\;").replace(/,/g, "\\,");
   const dtStart = req.start_date.replace(/-/g, "");
   const nextDay = addDaysIso(req.end_date, 1).replace(/-/g, "");
   const summary = `Out of Office (${req.leave_type.toUpperCase()}) · ${projectName}`;
@@ -133,21 +137,22 @@ function exportLeaveIcs(req: LeaveRow, projectName: string) {
     req.handover_notes ? `Handover notes: ${req.handover_notes}` : "",
   ]
     .filter(Boolean)
-    .join("\\n");
+    .join("\n");
   const ics = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
     "PRODID:-//Welcome Wave//Time Off//EN",
     "BEGIN:VEVENT",
     `UID:${req.id}@welcome-wave`,
+    `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z")}`,
     `DTSTART;VALUE=DATE:${dtStart}`,
     `DTEND;VALUE=DATE:${nextDay}`,
-    `SUMMARY:${summary}`,
-    `DESCRIPTION:${desc || "Approved time off"}`,
+    `SUMMARY:${escapeText(summary)}`,
+    `DESCRIPTION:${escapeText(desc || "Approved time off")}`,
     "STATUS:CONFIRMED",
     "END:VEVENT",
     "END:VCALENDAR",
-  ].join("\r\n");
+  ].join("\r\n") + "\r\n";
   const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -196,16 +201,20 @@ export default function TimeOff() {
     return { year: now.getFullYear(), month: now.getMonth() };
   });
 
+  const loadVersion = useRef(0);
+  const allowanceYear = Number(startDate.slice(0, 4)) || new Date().getFullYear();
   const load = useCallback(() => {
-    api<LeaveSummary>(`/leave/summary?project_id=${encodeURIComponent(project.id)}`)
+    const version = ++loadVersion.current;
+    api<LeaveSummary>(`/leave/summary?project_id=${encodeURIComponent(project.id)}&year=${allowanceYear}`)
       .then((res) => {
+        if (loadVersion.current !== version) return;
         setData(res);
         setError(null);
         setStartDate((prev) => prev || nextWeekdayIso(res.today, 2));
         setEndDate((prev) => prev || nextWeekdayIso(res.today, 2));
       })
-      .catch((e) => setError(e));
-  }, [project.id]);
+      .catch((e) => { if (loadVersion.current === version) setError(e); });
+  }, [project.id, allowanceYear]);
 
   useEffect(() => {
     setData(null);
@@ -551,11 +560,16 @@ export default function TimeOff() {
     (leaveType !== "sick" && startDate < data.today) ||
     (leaveType === "sick" && startDate < minSickDate) ||
     endDate < startDate;
+  const hasNotice = leaveType === "sick" || startDate >= addDaysIso(data.today, activeBal.min_notice_days);
   const hasWeekdays = requestedDays > 0 && !isPastInvalid;
-  const withinCap =
-    requestedDays > 0 &&
-    requestedDays <= activeBal.remaining_days &&
-    requestedDays <= activeBal.max_consecutive_days;
+  const allocationYears = startDate && endDate ? Array.from({ length: Math.max(0, Math.min(2, Number(endDate.slice(0, 4)) - Number(startDate.slice(0, 4)) + 1)) }, (_, i) => Number(startDate.slice(0, 4)) + i) : [];
+  const withinYearlyBalances = allocationYears.every((year) => {
+    const balance = data.balances_by_year[String(year)]?.find(b => b.leave_type === leaveType);
+    const start = startDate > `${year}-01-01` ? startDate : `${year}-01-01`;
+    const end = endDate < `${year}-12-31` ? endDate : `${year}-12-31`;
+    return !!balance && calcBusinessDays(start, end, halfDay) <= balance.remaining_days;
+  });
+  const withinCap = requestedDays > 0 && requestedDays <= activeBal.max_consecutive_days && withinYearlyBalances;
   const hasOverlap = data.my_requests.some(
     (r) =>
       (r.status === "pending" || r.status === "approved") &&
@@ -564,7 +578,7 @@ export default function TimeOff() {
   );
   const needsHandover = leaveType === "annual" && requestedDays >= 3;
   const handoverOk = !needsHandover || Boolean(handoverTo);
-  const canSubmit = hasWeekdays && withinCap && !hasOverlap && handoverOk && !squadConflictDay && !submitting;
+  const canSubmit = hasWeekdays && hasNotice && withinCap && !hasOverlap && handoverOk && !squadConflictDay && !submitting;
 
   const strokeFor = (lt: LeaveType) =>
     lt === "annual" ? "var(--primary-fill)" : lt === "sick" ? "var(--warning)" : "var(--info)";
@@ -820,6 +834,8 @@ export default function TimeOff() {
                             isEdge ? " edge" : ""
                           }${cell.iso === data.today ? " today" : ""}`}
                           onClick={() => onSelectDay(cell.iso)}
+                          aria-label={`${cell.iso}${dayEntries.length ? `, ${dayEntries.length} on leave` : ""}`}
+                          aria-pressed={inSel}
                           onMouseEnter={() => { if (clickAnchor) setHoverIso(cell.iso); }}
                         >
                           <span className="lv-day-top">
@@ -948,6 +964,7 @@ export default function TimeOff() {
             {/* Strict Booking Dock (Navy ww-panel) */}
             <form className="lv-dock ww-panel" onSubmit={submitLeave}>
               <h2>Book {activeBal.label}</h2>
+              <p className="en-hint">{data.allowance_year} allowance. Resets January 1; unused days do not carry over. Dates spanning New Year use each year’s balance.</p>
 
               <div className="lv-range-banner">
                 <div>
@@ -993,6 +1010,7 @@ export default function TimeOff() {
                     onChange={(e) => {
                       setStartDate(e.target.value);
                       if (endDate < e.target.value) setEndDate(e.target.value);
+                      if (e.target.value !== endDate) setHalfDay(false);
                     }}
                     required
                   />
@@ -1074,6 +1092,9 @@ export default function TimeOff() {
 
               {/* Live Strict Policy Checks */}
               <div className="lv-checks-grid">
+                <span className={`lv-check-pill${hasNotice ? "" : " bad"}`}>
+                  {hasNotice ? "✓" : "✕"} Notice ({activeBal.min_notice_days}d)
+                </span>
                 <span className={`lv-check-pill${hasWeekdays ? "" : " bad"}`}>
                   {hasWeekdays ? "✓" : "✕"} {isPastInvalid ? "Future date" : "Weekdays"}
                 </span>
@@ -1211,6 +1232,12 @@ export default function TimeOff() {
                           }))
                         }
                       />
+                    </div>
+                    <div className="wl-field">
+                      <label htmlFor={`lp-notice-${lt}`}>Notice (calendar days)</label>
+                      <input id={`lp-notice-${lt}`} type="number" min="0" max="30" step="1"
+                        value={policyDraft[lt].min_notice_days} disabled={lt === "sick"}
+                        onChange={(e) => setPolicyDraft((prev) => ({ ...prev, [lt]: { ...prev[lt], min_notice_days: e.target.value } }))} />
                     </div>
                   </div>
                 </div>

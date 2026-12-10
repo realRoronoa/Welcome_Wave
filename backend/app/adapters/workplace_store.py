@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import threading
 import uuid
+from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
@@ -33,6 +34,18 @@ _MEM_TABLES = (
     "team_message_bookmarks",
     "team_huddles",
 )
+
+
+@contextmanager
+def workplace_writing(store, org_id: str):
+    """Serialize policy checks and their writes across API processes, without serializing different organisations."""
+    if is_postgres(store):
+        with store.writing():
+            store.run("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))", key="workplace:" + org_id)
+            yield
+    else:
+        with _lock:
+            yield
 
 
 def _now() -> datetime:
@@ -949,6 +962,21 @@ def list_bookmarked_ids(store, org_id: str, project_id: str, user_id: str) -> li
         ]
 
 
+def _live_huddle(row: dict) -> dict:
+    now = _now()
+    parts = []
+    for person in _as_json_obj(row.get("participants"), []) or []:
+        stamp = person.get("last_seen") or person.get("joined_at")
+        if stamp:
+            try:
+                if (now - datetime.fromisoformat(stamp)).total_seconds() > 120:
+                    continue
+            except (ValueError, TypeError):
+                continue
+        parts.append(person)
+    return _clean({**row, "participants": parts, "active": bool(parts)})
+
+
 def list_huddles(store, org_id: str, project_id: str) -> dict[str, dict]:
     if is_postgres(store):
         if not _is_uuid(project_id):
@@ -962,13 +990,13 @@ def list_huddles(store, org_id: str, project_id: str) -> dict[str, dict]:
         for r in rows:
             parts = _as_json_obj(r.get("participants"), []) or []
             if parts:
-                out[str(r["channel_id"])] = _clean({**r, "participants": parts})
+                out[str(r["channel_id"])] = _live_huddle({**r, "participants": parts})
         return out
     with _lock:
         out = {}
         for cid, r in _mem(store)["team_huddles"].items():
             if r["org_id"] == org_id and r["project_id"] == project_id and r.get("active") and r.get("participants"):
-                out[cid] = _clean({**r, "participants": list(r.get("participants") or [])})
+                out[cid] = _live_huddle(r)
         return out
 
 
@@ -983,13 +1011,22 @@ def get_huddle(store, channel_id: str) -> dict | None:
         )
         if not r:
             return None
-        return _clean({**r, "participants": _as_json_obj(r.get("participants"), []) or []})
+        return _live_huddle(r)
     with _lock:
         r = _mem(store)["team_huddles"].get(channel_id)
-        return _clean({**r, "participants": list(r.get("participants") or [])}) if r else None
+        return _live_huddle(r) if r else None
 
 
-def update_huddle_member(
+def update_huddle_member(store, **values) -> dict:
+    if is_postgres(store):
+        with store.writing():
+            store.run("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))", key="huddle:" + values["channel_id"])
+            return _update_huddle_member(store, **values)
+    with _lock:
+        return _update_huddle_member(store, **values)
+
+
+def _update_huddle_member(
     store,
     *,
     org_id: str,
@@ -1000,6 +1037,7 @@ def update_huddle_member(
     user_role: str,
     action: str,
     title: str = "",
+    muted: bool | None = None,
 ) -> dict:
     now = _now()
     cur = get_huddle(store, channel_id)
@@ -1017,14 +1055,19 @@ def update_huddle_member(
                 "muted": False,
                 "hand_raised": False,
                 "joined_at": now.isoformat(),
+                "last_seen": now.isoformat(),
             })
     elif action == "leave":
         parts = [p for p in parts if str(p.get("user_id")) != user_id]
     elif action == "toggle_mute" and existing:
-        existing["muted"] = not bool(existing.get("muted"))
+        existing["muted"] = muted if muted is not None else not bool(existing.get("muted"))
     elif action == "toggle_hand" and existing:
         existing["hand_raised"] = not bool(existing.get("hand_raised"))
 
+    if existing and action != "leave":
+        existing["last_seen"] = now.isoformat()
+        if action == "join" and muted is not None:
+            existing["muted"] = muted
     active = len(parts) > 0
     if not active:
         started_by = None

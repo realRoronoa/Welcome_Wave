@@ -5,9 +5,13 @@ import base64
 import binascii
 import csv
 import html
+import hashlib
+import time
 import io
 import re
 import uuid
+from functools import wraps
+from inspect import signature
 from datetime import date, timedelta
 from typing import Literal
 
@@ -20,6 +24,8 @@ from app.agents.core.llm import call_budget, embed_data
 from app.api.auth import check_project, container, require
 from app.ports import User
 from app.services import bill_forensics as bf
+from app.services import allowances
+from app.voice import platform
 
 router = APIRouter()
 
@@ -48,6 +54,18 @@ LEAVE_META: dict[str, dict[str, str]] = {
 }
 
 ALLOWED_REACTIONS = frozenset({"👍", "🔥", "🎉", "✅", "❤️", "👀", "🚀", "💡", "👏", "⚡", "🙏", "💯"})
+
+
+def _workplace_write(fn):
+    params = signature(fn)
+
+    @wraps(fn)
+    def guarded(*args, **kwargs):
+        values = params.bind(*args, **kwargs).arguments
+        with ws.workplace_writing(values["c"].store, values["user"].org_id):
+            return fn(*args, **kwargs)
+
+    return guarded
 
 
 def _slugify(text: str) -> str:
@@ -160,7 +178,9 @@ def _builtin_receipt_svg(claim: dict) -> bytes:
 
 
 # ================================================================ 1. REIMBURSEMENTS & AI BILL FORENSICS
-def _wallet_summary_for(claims: list[dict], limits: dict[str, int]) -> dict:
+def _wallet_summary_for(claims: list[dict], limits: dict[str, int], year: int | None = None) -> dict:
+    year = year or date.today().year
+    claims = allowances.claims_in_year(claims, year)
     categories = []
     tot_limit = tot_approved = tot_paid = tot_pending = 0
     for cat, meta in CATEGORY_META.items():
@@ -195,16 +215,17 @@ def _wallet_summary_for(claims: list[dict], limits: dict[str, int]) -> dict:
 
 
 @router.get("/reimbursements/summary")
-def reimbursements_summary(project_id: str, user: User = _MEMBER, c=_CONTAINER):
+def reimbursements_summary(project_id: str, year: int | None = None, user: User = _MEMBER, c=_CONTAINER):
+    year = _allowance_year(year)
     check_project(c, user, project_id)
     limits = ws.get_reimbursement_policies(c.store, user.org_id)
     mine = ws.list_claims(c.store, user.org_id, project_id, user_id=user.id)
-    wallet = _wallet_summary_for(mine, limits)
+    wallet = _wallet_summary_for(mine, limits, year)
     can_manage = user.role in {"admin", "manager"}
     team_claims: list[dict] = []
     team_stats = None
     if can_manage:
-        team_claims = ws.list_claims(c.store, user.org_id, project_id)
+        team_claims = allowances.claims_in_year(ws.list_claims(c.store, user.org_id, project_id), year)
         active_members = [m for m in c.store.members(project_id) if m.status == "active" and m.role != "executive"]
         flagged_cnt = sum(
             1
@@ -226,6 +247,7 @@ def reimbursements_summary(project_id: str, user: User = _MEMBER, c=_CONTAINER):
         }
     return {
         **wallet,
+        "allowance_year": year, "rollover_policy": "calendar_year_no_carryover",
         "claims": mine,
         "can_manage": can_manage,
         "can_edit_policy": user.role == "admin",
@@ -287,7 +309,7 @@ def submit_reimbursement(body: ClaimCreateIn, user: User = _MEMBER, c=_CONTAINER
     limits = ws.get_reimbursement_policies(c.store, user.org_id)
     all_project_claims = ws.list_claims(c.store, user.org_id, body.project_id)
     mine = [r for r in all_project_claims if r["user_id"] == user.id]
-    wallet = _wallet_summary_for(mine, limits)
+    wallet = _wallet_summary_for(mine, limits, body.incurred_on.year)
     cat_row = next(r for r in wallet["categories"] if r["category"] == body.category)
     if body.amount_cents > cat_row["remaining_cents"]:
         rem = cat_row["remaining_cents"] / 100
@@ -323,42 +345,49 @@ def submit_reimbursement(body: ClaimCreateIn, user: User = _MEMBER, c=_CONTAINER
     )
     analysis = audit["analysis"]
 
-    cid = str(uuid.uuid4())
-    uri = c.deps.blobs.put(f"gs://local/receipts/{body.project_id}/{cid}/{safe_name}", raw, mime)
-    claim = ws.create_claim(
-        c.store,
-        claim_id=cid,
-        org_id=user.org_id,
-        project_id=body.project_id,
-        user_id=user.id,
-        category=body.category,
-        merchant=body.merchant.strip(),
-        description=body.description.strip(),
-        amount_cents=body.amount_cents,
-        currency=body.currency.upper(),
-        incurred_on=body.incurred_on,
-        receipt_uri=uri,
-        receipt_name=safe_name,
-        receipt_mime=mime,
-        receipt_hash=analysis["receipt_hash"],
-        ai_analysis=analysis,
-    )
-    c.store.audit(user.org_id, user.id, "reimbursement.submitted", cid, {
-        "project_id": body.project_id,
-        "category": body.category,
-        "amount_cents": body.amount_cents,
-        "merchant": body.merchant.strip(),
-        "forensic_verdict": analysis["verdict"],
-        "forensic_score": analysis["score"],
-    })
-    dollars = f"${body.amount_cents / 100:,.2f}"
-    tag = "⚠ AI Forensics Flagged" if analysis["verdict"] == "likely_fake" else (
-        "AI Review Needed" if analysis["verdict"] == "review_needed" else f"AI Verified {analysis['score']}/100"
-    )
-    for m in c.store.members(body.project_id):
-        if m.status == "active" and m.role in {"manager", "admin"} and m.id != user.id:
-            c.store.notify(m.id, "reimbursement", f"{user.name} submitted a {dollars} bill ({body.merchant.strip()}) · {tag}", "/wallet")
-    return claim
+    # Receipt analysis runs before acquiring a database lock. Recheck the allowance atomically when saving.
+    with ws.workplace_writing(c.store, user.org_id):
+        latest = ws.list_claims(c.store, user.org_id, body.project_id, user_id=user.id)
+        wallet = _wallet_summary_for(latest, ws.get_reimbursement_policies(c.store, user.org_id), body.incurred_on.year)
+        category = next(r for r in wallet["categories"] if r["category"] == body.category)
+        if body.amount_cents > min(category["remaining_cents"], wallet["remaining_cents"]):
+            raise HTTPException(409, detail={"code": "allowance_exceeded", "message": "Another claim used this allowance. Refresh and try again."})
+        cid = str(uuid.uuid4())
+        uri = c.deps.blobs.put(f"gs://local/receipts/{body.project_id}/{cid}/{safe_name}", raw, mime)
+        claim = ws.create_claim(
+            c.store,
+            claim_id=cid,
+            org_id=user.org_id,
+            project_id=body.project_id,
+            user_id=user.id,
+            category=body.category,
+            merchant=body.merchant.strip(),
+            description=body.description.strip(),
+            amount_cents=body.amount_cents,
+            currency=body.currency.upper(),
+            incurred_on=body.incurred_on,
+            receipt_uri=uri,
+            receipt_name=safe_name,
+            receipt_mime=mime,
+            receipt_hash=analysis["receipt_hash"],
+            ai_analysis=analysis,
+        )
+        c.store.audit(user.org_id, user.id, "reimbursement.submitted", cid, {
+            "project_id": body.project_id,
+            "category": body.category,
+            "amount_cents": body.amount_cents,
+            "merchant": body.merchant.strip(),
+            "forensic_verdict": analysis["verdict"],
+            "forensic_score": analysis["score"],
+        })
+        dollars = f"${body.amount_cents / 100:,.2f}"
+        tag = "⚠ AI Forensics Flagged" if analysis["verdict"] == "likely_fake" else (
+            "AI Review Needed" if analysis["verdict"] == "review_needed" else f"AI Verified {analysis['score']}/100"
+        )
+        for m in c.store.members(body.project_id):
+            if m.status == "active" and m.role in {"manager", "admin"} and m.id != user.id:
+                c.store.notify(m.id, "reimbursement", f"{user.name} submitted a {dollars} bill ({body.merchant.strip()}) · {tag}", "/wallet")
+        return claim
 
 
 def _load_claim_receipt_bytes(c, claim: dict) -> tuple[bytes, str, str]:
@@ -420,6 +449,7 @@ def reanalyze_claim(claim_id: str, user: User = _MEMBER, c=_CONTAINER):
 
 
 @router.post("/reimbursements/{claim_id}/cancel")
+@_workplace_write
 def cancel_reimbursement(claim_id: str, user: User = _MEMBER, c=_CONTAINER):
     claim = ws.get_claim(c.store, claim_id)
     if not claim:
@@ -440,6 +470,7 @@ class ClaimDecideIn(BaseModel):
 
 
 @router.post("/reimbursements/{claim_id}/decide")
+@_workplace_write
 def decide_reimbursement(claim_id: str, body: ClaimDecideIn, user: User = _MANAGER, c=_CONTAINER):
     claim = ws.get_claim(c.store, claim_id)
     if not claim:
@@ -449,6 +480,13 @@ def decide_reimbursement(claim_id: str, body: ClaimDecideIn, user: User = _MANAG
         raise HTTPException(403, "Another manager or admin must review your own claim.")
     if claim["status"] == "withdrawn":
         raise HTTPException(409, "Withdrawn claims cannot be decided.")
+    if body.status in {"approved", "paid"}:
+        claims = [r for r in ws.list_claims(c.store, user.org_id, claim["project_id"], user_id=claim["user_id"])
+                  if r["id"] != claim_id]
+        wallet = _wallet_summary_for(claims, ws.get_reimbursement_policies(c.store, user.org_id), date.fromisoformat(str(claim["incurred_on"])).year)
+        category = next(r for r in wallet["categories"] if r["category"] == claim["category"])
+        if claim["amount_cents"] > min(category["remaining_cents"], wallet["remaining_cents"]):
+            raise HTTPException(409, detail={"code": "allowance_exceeded", "message": "This claim exceeds the current reimbursement allowance."})
     updated = ws.decide_claim(c.store, claim_id, status=body.status, reviewer_id=user.id, review_note=body.note.strip())
     c.store.audit(user.org_id, user.id, "reimbursement.decided", claim_id, {
         "project_id": claim["project_id"],
@@ -500,11 +538,12 @@ def export_reimbursements_csv(project_id: str, scope: Literal["mine", "team"] = 
 
 
 @router.patch("/reimbursements/policies")
+@_workplace_write
 def update_reimbursement_policies(body: PolicyPatchIn, user: User = _ADMIN, c=_CONTAINER):
+    if any(cents < 0 or cents > 10_000_000 for cents in body.limits.values()):
+        raise HTTPException(422, "Allowance cap must be between $0 and $100,000.")
     out = ws.get_reimbursement_policies(c.store, user.org_id)
     for cat, cents in body.limits.items():
-        if cents < 0 or cents > 10_000_000:
-            raise HTTPException(422, "Allowance cap must be between $0 and $100,000.")
         out = ws.upsert_reimbursement_policy(c.store, user.org_id, cat, cents)
     c.store.audit(user.org_id, user.id, "reimbursement.policy_updated", user.org_id, {"limits": out})
     return {"limits": out}
@@ -518,24 +557,25 @@ def _business_days_between(start: date, end: date, half_day: bool) -> float:
         if start != end:
             raise HTTPException(422, "Half-day leave must be a single date.")
         return 0.5 if start.weekday() < 5 else 0.0
-    days = 0
-    cur = start
-    while cur <= end:
-        if cur.weekday() < 5:
-            days += 1
-        cur += timedelta(days=1)
+    weeks, remainder = divmod((end - start).days + 1, 7)
+    days = weeks * 5 + sum((start.weekday() + i) % 7 < 5 for i in range(remainder))
     return float(days)
 
 
 def _user_team_id(c, project_id: str, user_id: str) -> str | None:
     if c.lifecycle is None:
         return None
+    mentor_team = None
     for ob in c.store.onboardings(project_id):
-        if ob.new_hire_id == user_id and ob.status == "active":
-            prog = c.lifecycle.get_program(ob.id)
-            if prog and prog.team_id:
+        if ob.status != "active":
+            continue
+        prog = c.lifecycle.get_program(ob.id)
+        if prog and prog.team_id:
+            if ob.new_hire_id == user_id:
                 return prog.team_id
-    return None
+            if prog.mentor_id == user_id and mentor_team is None:
+                mentor_team = prog.team_id
+    return mentor_team
 
 
 def _team_member_ids(c, project_id: str, team_id: str) -> set[str]:
@@ -547,19 +587,21 @@ def _team_member_ids(c, project_id: str, team_id: str) -> set[str]:
             continue
         prog = c.lifecycle.get_program(ob.id)
         if prog and prog.team_id == team_id:
-            members.add(ob.new_hire_id)
-            if prog.mentor_id:
-                members.add(prog.mentor_id)
+            for uid in (ob.new_hire_id, prog.mentor_id):
+                person = c.store.get_user(uid) if uid else None
+                if person and person.status == "active" and c.store.is_member(project_id, uid):
+                    members.add(uid)
     return members
 
 
-def _leave_balances_for(requests: list[dict], policies: dict[str, dict]) -> list[dict]:
+def _leave_balances_for(requests: list[dict], policies: dict[str, dict], year: int | None = None) -> list[dict]:
+    year = year or date.today().year
     out = []
     for lt, meta in LEAVE_META.items():
         pol = policies.get(lt, ws.DEFAULT_LEAVE_POLICIES[lt])
         entitled = round(float(pol["annual_days"]), 1)
-        used = round(sum(float(r["days"]) for r in requests if r["leave_type"] == lt and r["status"] == "approved"), 1)
-        pending = round(sum(float(r["days"]) for r in requests if r["leave_type"] == lt and r["status"] == "pending"), 1)
+        used = round(sum(allowances.leave_in_year(r, year) for r in requests if r["leave_type"] == lt and r["status"] == "approved"), 1)
+        pending = round(sum(allowances.leave_in_year(r, year) for r in requests if r["leave_type"] == lt and r["status"] == "pending"), 1)
         rem = round(max(0.0, entitled - used - pending), 1)
         out.append({
             "leave_type": lt,
@@ -575,13 +617,49 @@ def _leave_balances_for(requests: list[dict], policies: dict[str, dict]) -> list
     return out
 
 
+def _allowance_year(year: int | None) -> int:
+    year = date.today().year if year is None else year
+    if not 1 <= year <= 9999:
+        raise HTTPException(422, "Allowance year must be between 1 and 9999.")
+    return year
+
+
+def _check_yearly_leave(mine: list[dict], policies: dict, leave_type: str, start: date, end: date, half_day: bool) -> None:
+    if allowances.business_days(start, end, half_day) > int(policies[leave_type]["max_consecutive_days"]):
+        raise HTTPException(409, detail={"code": "insufficient_balance", "message": "This request exceeds the consecutive-day policy."})
+    for year, days in allowances.allocations(start, end, half_day).items():
+        balance = next(b for b in _leave_balances_for(mine, policies, year) if b["leave_type"] == leave_type)
+        if days > balance["remaining_days"]:
+            raise HTTPException(409, detail={"code": "insufficient_balance",
+                                "message": f"Insufficient {leave_type} balance in {year}: {balance['remaining_days']:g}d available, {days:g}d requested."})
+
+
+def _check_leave_coverage(c, project_id: str, user_id: str, start: date, end: date, requests: list[dict]) -> None:
+    team_id = _user_team_id(c, project_id, user_id)
+    squad = _team_member_ids(c, project_id, team_id) if team_id else set()
+    if len(squad) < 2:
+        return
+    for offset in range((end - start).days + 1):
+        cur = start + timedelta(days=offset)
+        if cur.weekday() >= 5:
+            continue
+        d_iso = cur.isoformat()
+        out_peers = {r["user_id"] for r in requests
+                     if r["user_id"] in squad and r["user_id"] != user_id and r["status"] == "approved"
+                     and r["start_date"] <= d_iso <= r["end_date"]}
+        if len(out_peers) + 1 >= len(squad):
+            raise HTTPException(409, detail={"code": "team_capacity_conflict",
+                                "message": f"Every member of your squad would be out on {d_iso}. Coordinate coverage first."})
+
+
 @router.get("/leave/summary")
-def leave_summary(project_id: str, user: User = _MEMBER, c=_CONTAINER):
+def leave_summary(project_id: str, year: int | None = None, user: User = _MEMBER, c=_CONTAINER):
+    year = _allowance_year(year)
     check_project(c, user, project_id)
     policies = ws.get_leave_policies(c.store, user.org_id)
     all_reqs = ws.list_leave_requests(c.store, user.org_id, project_id)
     mine = [r for r in all_reqs if r["user_id"] == user.id]
-    balances = _leave_balances_for(mine, policies)
+    balances = _leave_balances_for(mine, policies, year)
     can_manage = user.role in {"admin", "manager"}
 
     window_start = (date.today() - timedelta(days=31)).isoformat()
@@ -632,6 +710,8 @@ def leave_summary(project_id: str, user: User = _MEMBER, c=_CONTAINER):
     return {
         "today": date.today().isoformat(),
         "balances": balances,
+        "allowance_year": year, "rollover_policy": "calendar_year_no_carryover",
+        "balances_by_year": {str(y): _leave_balances_for(mine, policies, y) for y in range(year, min(year + 1, 9999) + 1)},
         "my_requests": mine,
         "team_calendar": calendar_entries,
         "teammates": sorted(teammates, key=lambda x: (not x["in_my_squad"], x["name"])),
@@ -656,6 +736,7 @@ class LeaveCreateIn(BaseModel):
 
 
 @router.post("/leave/requests")
+@_workplace_write
 def request_leave(body: LeaveCreateIn, user: User = _MEMBER, c=_CONTAINER):
     check_project(c, user, body.project_id)
     if body.end_date < body.start_date:
@@ -673,6 +754,10 @@ def request_leave(body: LeaveCreateIn, user: User = _MEMBER, c=_CONTAINER):
 
     policies = ws.get_leave_policies(c.store, user.org_id)
     pol = policies[body.leave_type]
+    notice = int(pol["min_notice_days"])
+    if body.leave_type != "sick" and (body.start_date - today).days < notice:
+        raise HTTPException(409, detail={"code": "insufficient_notice",
+                            "message": f"{LEAVE_META[body.leave_type]['label']} requires at least {notice} calendar days of notice."})
     if days > int(pol["max_consecutive_days"]):
         raise HTTPException(
             409,
@@ -682,18 +767,20 @@ def request_leave(body: LeaveCreateIn, user: User = _MEMBER, c=_CONTAINER):
             },
         )
 
-    if body.leave_type == "annual" and days >= 3.0 and not body.handover_to:
+    handover_id = (body.handover_to or "").strip() or None
+    if body.leave_type == "annual" and days >= 3.0 and not handover_id:
         raise HTTPException(
             422,
             detail={"code": "handover_required", "message": "Annual leave of 3+ business days requires selecting a handover teammate."},
         )
 
-    handover_id = body.handover_to.strip() if body.handover_to else None
     if handover_id:
         if handover_id == user.id:
             raise HTTPException(422, "Pick another teammate for handover coverage.")
-        if not c.store.is_member(body.project_id, handover_id):
-            raise HTTPException(422, "Handover teammate must belong to this project.")
+        buddy = c.store.get_user(handover_id)
+        if (not buddy or buddy.org_id != user.org_id or buddy.status != "active" or buddy.role == "executive"
+                or not c.store.is_member(body.project_id, handover_id)):
+            raise HTTPException(422, "Handover teammate must be an active teammate on this project.")
 
     all_reqs = ws.list_leave_requests(c.store, user.org_id, body.project_id)
     mine = [r for r in all_reqs if r["user_id"] == user.id]
@@ -708,43 +795,9 @@ def request_leave(body: LeaveCreateIn, user: User = _MEMBER, c=_CONTAINER):
                 },
             )
 
-    balances = {b["leave_type"]: b for b in _leave_balances_for(mine, policies)}
-    rem = balances[body.leave_type]["remaining_days"]
-    if days > rem:
-        raise HTTPException(
-            409,
-            detail={
-                "code": "insufficient_balance",
-                "message": f"Insufficient {LEAVE_META[body.leave_type]['label']} balance ({rem:g}d remaining, {days:g}d requested).",
-            },
-        )
+    _check_yearly_leave(mine, policies, body.leave_type, body.start_date, body.end_date, body.half_day)
 
-    # Strict team coverage check: never allow 100% of a multi-person squad to be out on the same weekday
-    team_id = _user_team_id(c, body.project_id, user.id)
-    if team_id:
-        squad = _team_member_ids(c, body.project_id, team_id)
-        if len(squad) >= 2:
-            cur = body.start_date
-            while cur <= body.end_date:
-                if cur.weekday() < 5:
-                    d_iso = cur.isoformat()
-                    out_peers = {
-                        r["user_id"]
-                        for r in all_reqs
-                        if r["user_id"] in squad
-                        and r["user_id"] != user.id
-                        and r["status"] == "approved"
-                        and r["start_date"] <= d_iso <= r["end_date"]
-                    }
-                    if len(out_peers) + 1 >= len(squad):
-                        raise HTTPException(
-                            409,
-                            detail={
-                                "code": "team_capacity_conflict",
-                                "message": f"Every member of your squad would be out on {d_iso}. Coordinate coverage first.",
-                            },
-                        )
-                cur += timedelta(days=1)
+    _check_leave_coverage(c, body.project_id, user.id, body.start_date, body.end_date, all_reqs)
 
     created = ws.create_leave_request(
         c.store,
@@ -776,6 +829,7 @@ def request_leave(body: LeaveCreateIn, user: User = _MEMBER, c=_CONTAINER):
 
 
 @router.post("/leave/requests/{leave_id}/cancel")
+@_workplace_write
 def cancel_leave(leave_id: str, user: User = _MEMBER, c=_CONTAINER):
     req = ws.get_leave_request(c.store, leave_id)
     if not req:
@@ -798,6 +852,7 @@ class LeaveDecideIn(BaseModel):
 
 
 @router.post("/leave/requests/{leave_id}/decide")
+@_workplace_write
 def decide_leave(leave_id: str, body: LeaveDecideIn, user: User = _MANAGER, c=_CONTAINER):
     req = ws.get_leave_request(c.store, leave_id)
     if not req:
@@ -807,6 +862,17 @@ def decide_leave(leave_id: str, body: LeaveDecideIn, user: User = _MANAGER, c=_C
         raise HTTPException(403, "Another manager or admin must review your own leave request.")
     if req["status"] not in {"pending", "approved", "declined"}:
         raise HTTPException(409, "Cancelled leave requests cannot be decided.")
+    if body.status == "approved":
+        others = [r for r in ws.list_leave_requests(c.store, user.org_id, req["project_id"]) if r["id"] != leave_id]
+        mine = [r for r in others if r["user_id"] == req["user_id"]]
+        if any(r["status"] in {"pending", "approved"} and r["start_date"] <= req["end_date"]
+               and r["end_date"] >= req["start_date"] for r in mine):
+            raise HTTPException(409, detail={"code": "overlapping_leave", "message": "This request overlaps another active leave request."})
+        policies = ws.get_leave_policies(c.store, user.org_id)
+        _check_yearly_leave(mine, policies, req["leave_type"], date.fromisoformat(req["start_date"]),
+                            date.fromisoformat(req["end_date"]), req["half_day"])
+        _check_leave_coverage(c, req["project_id"], req["user_id"], date.fromisoformat(req["start_date"]),
+                              date.fromisoformat(req["end_date"]), others)
     updated = ws.update_leave_status(c.store, leave_id, status=body.status, reviewer_id=user.id, review_note=body.note.strip())
     c.store.audit(user.org_id, user.id, "leave.decided", leave_id, {
         "project_id": req["project_id"],
@@ -828,6 +894,7 @@ class LeavePolicyPatchIn(BaseModel):
 
 
 @router.patch("/leave/policies")
+@_workplace_write
 def update_leave_policies(body: LeavePolicyPatchIn, user: User = _ADMIN, c=_CONTAINER):
     out = ws.get_leave_policies(c.store, user.org_id)
     for lt, item in body.policies.items():
@@ -1311,13 +1378,25 @@ def pin_message(chat_message_id: str, body: PinIn, user: User = _MOD, c=_CONTAIN
 
 
 class HuddleActionIn(BaseModel):
-    action: Literal["join", "leave", "toggle_mute", "toggle_hand"]
+    action: Literal["join", "leave", "toggle_mute", "toggle_hand", "connect"]
     title: str = Field(default="", max_length=120)
+    muted: bool | None = None
 
 
 @router.post("/team-chat/channels/{channel_id}/huddle")
 def channel_huddle(channel_id: str, body: HuddleActionIn, user: User = _MEMBER, c=_CONTAINER):
     ch = _require_channel_access(c, user, channel_id)
+    if body.action == "connect":
+        if not c.settings.agora_app_id or not c.settings.agora_app_certificate:
+            raise HTTPException(503, "Huddle audio needs an Agora App ID and App Certificate configured by your administrator.")
+        room = "wwhud_" + hashlib.sha256(f"{user.org_id}:{channel_id}".encode()).hexdigest()[:32]
+        uid = int.from_bytes(hashlib.sha256(f"{user.id}:{channel_id}".encode()).digest()[:4], "big") or 1
+        try:
+            token = platform.client_token(c.settings, room, uid)
+        except Exception:
+            raise HTTPException(502, "Could not prepare huddle audio. Try again.") from None
+        return {"app_id": c.settings.agora_app_id, "channel": room, "uid": uid,
+                "token": token, "expires_at": int(time.time()) + 3600}
     return ws.update_huddle_member(
         c.store,
         org_id=user.org_id,
@@ -1328,6 +1407,7 @@ def channel_huddle(channel_id: str, body: HuddleActionIn, user: User = _MEMBER, 
         user_role=user.role,
         action=body.action,
         title=body.title,
+        muted=body.muted,
     )
 
 

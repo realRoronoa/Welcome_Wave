@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import AgoraRTC, { type IAgoraRTCClient, type IMicrophoneAudioTrack, type IRemoteAudioTrack } from "agora-rtc-sdk-ng";
-import AgoraRTM, { type RTMClient, type RTMEvents } from "agora-rtm-sdk";
+import type { IAgoraRTCClient, IMicrophoneAudioTrack, IRemoteAudioTrack } from "agora-rtc-sdk-ng";
+import type { RTMClient, RTMEvents } from "agora-rtm-sdk";
 import { api } from "../api";
 import { useLive } from "../live";
 import { useSession } from "../session";
@@ -59,6 +59,7 @@ export default function Voice() {
   const mic = useRef<IMicrophoneAudioTrack | null>(null);
   const remoteAudio = useRef<IRemoteAudioTrack | null>(null);
   const current = useRef<Prepared | null>(null);
+  const activeProject = useRef<string | null>(project.id);
   const seen = useRef(new Set<string>());
   const refreshAvailability = useCallback(async () => {
     try {
@@ -72,11 +73,13 @@ export default function Voice() {
   useLive(["lifecycle", "people"], () => { void refreshAvailability(); }, project.id);
 
   useEffect(() => {
+    activeProject.current = project.id;
     void refreshAvailability();
     const onVisible = () => { if (document.visibilityState === "visible") void refreshAvailability(); };
     document.addEventListener("visibilitychange", onVisible);
     api<Saved[]>(`/voice/sessions?project_id=${encodeURIComponent(project.id)}`).then(setHistory).catch(() => {});
     return () => {
+      activeProject.current = null;
       document.removeEventListener("visibilitychange", onVisible);
       if (current.current) void api(`/voice/sessions/${current.current.id}/stop`, { method: "POST", keepalive: true }).catch(() => {});
       void release();
@@ -140,6 +143,8 @@ export default function Voice() {
     let signaling: RTMClient | null = null;
     let timer: number | undefined;
     try {
+      const { default: AgoraRTM } = await import("agora-rtm-sdk");
+      if (current.current?.id !== prepared.id) return;
       signaling = new AgoraRTM.RTM(prepared.app_id, String(prepared.uid));
       rtm.current = signaling;
       const timeout = new Promise<never>((_, reject) => {
@@ -169,10 +174,19 @@ export default function Voice() {
     setError(""); setTranscriptNotice(""); setPhase("starting"); setStatus("Requesting microphone access"); setSaved(null); setTurns([]); seen.current.clear();
     let prepared: Prepared | null = null;
     try {
+      setStatus("Loading voice tools");
+      const { default: AgoraRTC } = await import("agora-rtc-sdk-ng");
+      if (activeProject.current !== project.id) return;
+      setStatus("Requesting microphone access");
       const track = await AgoraRTC.createMicrophoneAudioTrack();
+      if (activeProject.current !== project.id) { track.stop(); track.close(); return; }
       mic.current = track;
       setStatus("Preparing secure session (the first start after a quiet period can take up to a minute)");
       prepared = await api<Prepared>("/voice/sessions", { method: "POST", body: JSON.stringify({ project_id: project.id }) });
+      if (activeProject.current !== project.id) {
+        void api(`/voice/sessions/${prepared.id}/stop`, { method: "POST" }).catch(() => {});
+        return;
+      }
       current.current = prepared;
       const client = AgoraRTC.createClient({ mode: "rtc", codec: "vp8" });
       rtc.current = client;
@@ -190,15 +204,19 @@ export default function Voice() {
         if (state === "DISCONNECTED") setStatus("Audio disconnected");
       });
       await client.join(prepared.app_id, prepared.channel, prepared.rtc_token, prepared.uid);
+      if (activeProject.current !== project.id) { await client.leave(); return; }
       await client.publish(track);
+      if (activeProject.current !== project.id) { await release(); return; }
       void connectSignaling(prepared);
       setStatus("Connecting assistant");
       const activated = await api<Saved>(`/voice/sessions/${prepared.id}/activate`, { method: "POST" });
+      if (activeProject.current !== project.id) return;
       setSaved(activated);
       setPhase("live"); setStatus(activated.status === "active" ? "Listening" : "Assistant joining");
     } catch (e) {
       await release();
       if (prepared) void api(`/voice/sessions/${prepared.id}/stop`, { method: "POST" }).catch(() => {});
+      if (activeProject.current !== project.id) return;
       setError(voiceError(e));
       setPhase("error"); setStatus("Connection failed");
     }

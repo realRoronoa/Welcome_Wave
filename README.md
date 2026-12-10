@@ -32,6 +32,7 @@ know what was explained, we also know what never was: the KT coverage map, the K
 | [docs/VOICE_OPERATIONS.md](docs/VOICE_OPERATIONS.md) | Agora and Murf Voice setup, permissions, verification limits and judge demonstration |
 | [docs/AGENTS.md](docs/AGENTS.md) | The Supervisor and the eight specialist agents |
 | [docs/STATUS.md](docs/STATUS.md) | What landed this round, what is behind flags, what was deferred |
+| [docs/QA_READINESS.md](docs/QA_READINESS.md) | Release audit results, fixes, repeatable smoke checks, and outstanding launch checks |
 | [docs/DEPLOY.md](docs/DEPLOY.md) | Google Cloud runbook and day-2 operations |
 | [docs/SECURITY.md](docs/SECURITY.md) | Security controls and data processing |
 | [docs/PERMISSIONS.md](docs/PERMISSIONS.md) | Every route × role, enforced by a test |
@@ -104,7 +105,7 @@ production):
 ```bash
 cd backend && .venv/bin/python -m pytest -q   # add TEST_PG_ADMIN_URL for the Postgres integration tests
 MODE=demo .venv/bin/python -m eval.run_eval   # retrieval recall@5 on eval/golden_set.jsonl (answer metrics with a real model)
-cd ../frontend && npx tsc --noEmit -p .        # type-check (there are no frontend tests yet)
+cd ../frontend && npx tsc --noEmit -p .        # type-check (run `npm test` for huddle audio lifecycle tests)
 ```
 
 ## Run it for real on one machine (self-hosted)

@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /webhooks/
+Disallow: /app
+Disallow: /login
+Disallow: /signup
+Disallow: /welcome/
+Disallow: /github/callback
+
+Sitemap: https://welcome-wave-umber.vercel.app/sitemap.xml
